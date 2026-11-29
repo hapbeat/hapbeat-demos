@@ -44,7 +44,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,6 +63,9 @@ import com.hapbeat.demoremote.LogState
 import com.hapbeat.demoremote.PortAction
 import com.hapbeat.demoremote.QuestState
 import com.hapbeat.demoremote.RemoteViewModel
+import com.hapbeat.demoremote.StatusPart
+import com.hapbeat.demoremote.StatusParts
+import com.hapbeat.demoremote.StatusTone
 import com.hapbeat.demoremote.adb.BoundaryState
 import com.hapbeat.demoremote.adb.DemoInputFile
 import com.hapbeat.demoremote.adb.DeviceAddressFile
@@ -240,7 +247,7 @@ private fun QuestStatus(vm: RemoteViewModel, quest: QuestState?) {
             }
         }
         // Fixed line: stream or FIRE, named as the setting it comes from (STATE does not carry what the demo received).
-        Text(vm.deliveryStatusText, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(statusText(vm.deliveryStatusParts), maxLines = 1, overflow = TextOverflow.Ellipsis)
         // Read-only state from adb (developer mode / adb / uptime / build); one fixed line.
         Text(
             quest.info.ifEmpty { "-" },
@@ -314,6 +321,30 @@ private fun QuestStatus(vm: RemoteViewModel, quest: QuestState?) {
     }
 }
 
+/** One row of the status tab: the label column and its coloured value parts, [lines] tall at any value. */
+private data class StatusRow(val label: String, val parts: List<StatusPart>, val lines: Int)
+
+private val adbUnknown = listOf(StatusPart("adb 未接続のため不明", StatusTone.WARN))
+
+/** [parts] with the words in the theme's text colour and the values bold in the colour of their [StatusTone]. */
+@Composable
+private fun statusText(parts: List<StatusPart>): AnnotatedString {
+    val value = MaterialTheme.colorScheme.primary
+    return buildAnnotatedString {
+        parts.forEach { part ->
+            val color = when (part.tone) {
+                StatusTone.PLAIN -> Color.Unspecified
+                StatusTone.VALUE -> value
+                StatusTone.GOOD -> StatusGreen
+                StatusTone.WARN -> StatusYellow
+                StatusTone.BAD -> StatusRed
+            }
+            if (part.tone == StatusTone.PLAIN) append(part.text)
+            else withStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold)) { append(part.text) }
+        }
+    }
+}
+
 private fun mark(value: Boolean?): String = when (value) { true -> "○"; false -> "×"; null -> "-" }
 
 private fun adbStateText(state: AdbState): String = when (state) {
@@ -361,42 +392,105 @@ private fun StatusTab(vm: RemoteViewModel) {
     val state = quest.remoteState
     val adb = quest.adb == AdbState.CONNECTED
     val hubInstalled = quest.installed?.contains(DemoCatalog.HUB_PACKAGE)
-    val onOff = { v: Boolean -> if (v) "ON" else "OFF" }
+    val unknownState = listOf(StatusPart("不明（状態問い合わせに応答なし）", StatusTone.WARN))
     val rows = listOf(
-        "Quest" to "${quest.label}  ${quest.ip}${if (quest.model.isNotEmpty()) "  (${quest.model})" else ""}",
-        "接続" to "デモ応答 ${mark(quest.respondedLastRound)}　adb ${if (adb) "○" else "×"}　電池 ${quest.battery?.let { "$it%" } ?: "--%"}　" +
-            "境界 ${QuestBoundary.label(if (adb) quest.boundary else BoundaryState.UNKNOWN)}",
-        "Hub" to when {
-            hubInstalled == false -> "この Quest に入っていません"
-            vm.selectedHubSettings == null -> "設定は未取得（Hub を開くと読み込みます）"
-            else -> "設定を読み込み済み${vm.hubSettingsStatus.takeIf { it.startsWith("読み込み ") }?.let { "（${it.removePrefix("読み込み ")}）" } ?: ""}"
-        },
-        "前面" to if (quest.lastDemoId.isEmpty()) "-" else DemoCatalog.labelFor(quest.lastDemoId, vm.selectedHubDemos) + when {
-            state == null -> ""
-            !state.foreground -> "（非前面: メニュー・一時停止・境界設定など）"
-            state.screen == "manage" -> "（管理画面）"
-            state.screen == "completion" -> "（終了画面）"
-            state.paused -> "（一時停止中）"
-            else -> ""
-        },
-        "セッション" to when {
-            state == null -> "不明（状態問い合わせに応答なし）"
-            state.stepCount > 0 -> "${state.stepIndex + 1} / ${state.stepCount} 本目"
-            else -> "セッション外"
-        },
-        "触覚" to (state?.let { "出力 ${onOff(it.hapticsOn)}　触覚ボタン ${if (it.hapticsUi) "表示" else "非表示"}　リセットボタン ${if (it.recenterUi) "表示" else "非表示"}" }
-            ?: "不明（状態問い合わせに応答なし）"),
-        "送り方" to vm.deliveryStatusText,
-        "手の見た目" to when (state?.handStyle) { "ghost" -> "ゴースト"; "skin" -> "肌"; null -> "-"; else -> state.handStyle },
-        "Hapbeat 宛先" to if (adb) DeviceAddressFile.groupStatus(quest.address) else "adb 未接続のため不明",
-        "左手メニュー" to if (adb) DemoInputFile.stateText(quest.demoInput) + "（次の起動から）" else "adb 未接続のため不明",
-        "UDP 7710" to vm.portStatus.first.ifEmpty { if (quest.respondedLastRound == true) "デモが応答しています" else "-" },
+        // Rows that can need two lines on a phone keep two lines always, so a longer value never moves the rows below.
+        StatusRow("Quest", listOf(StatusParts.value(quest.label), StatusParts.plain("  ${quest.ip}${if (quest.model.isNotEmpty()) "  (${quest.model})" else ""}")), 2),
+        StatusRow(
+            "接続",
+            listOf(
+                StatusParts.plain("デモ応答 "), StatusParts.mark(quest.respondedLastRound), StatusParts.plain("　adb "), StatusParts.mark(adb),
+                StatusParts.plain("　電池 "), StatusParts.battery(quest.battery), StatusParts.plain("　境界 "),
+                (if (adb) quest.boundary else BoundaryState.UNKNOWN).let { StatusParts.known(QuestBoundary.label(it), it != BoundaryState.UNKNOWN) },
+            ),
+            2,
+        ),
+        StatusRow(
+            "Hub",
+            when {
+                hubInstalled == false -> listOf(StatusPart("この Quest に入っていません", StatusTone.WARN))
+                vm.selectedHubSettings == null -> listOf(StatusPart("設定は未取得", StatusTone.WARN), StatusParts.plain("（Hub を開くと読み込みます）"))
+                else -> listOf(
+                    StatusPart("設定を読み込み済み", StatusTone.GOOD),
+                    StatusParts.plain(vm.hubSettingsStatus.takeIf { it.startsWith("読み込み ") }?.let { "（${it.removePrefix("読み込み ")}）" } ?: ""),
+                )
+            },
+            2,
+        ),
+        StatusRow(
+            "前面",
+            if (quest.lastDemoId.isEmpty()) {
+                listOf(StatusPart("-", StatusTone.WARN))
+            } else {
+                listOf(StatusParts.value(DemoCatalog.labelFor(quest.lastDemoId, vm.selectedHubDemos))) + when {
+                    state == null -> emptyList()
+                    !state.foreground -> listOf(StatusPart("（非前面: メニュー・一時停止・境界設定など）", StatusTone.WARN))
+                    state.screen == "manage" -> listOf(StatusParts.plain("（管理画面）"))
+                    state.screen == "completion" -> listOf(StatusParts.plain("（終了画面）"))
+                    state.paused -> listOf(StatusPart("（一時停止中）", StatusTone.WARN))
+                    else -> emptyList()
+                }
+            },
+            2,
+        ),
+        StatusRow(
+            "セッション",
+            when {
+                state == null -> unknownState
+                state.stepCount > 0 -> listOf(StatusParts.value("${state.stepIndex + 1} / ${state.stepCount}"), StatusParts.plain(" 本目"))
+                else -> listOf(StatusParts.value("セッション外"))
+            },
+            2,
+        ),
+        StatusRow(
+            "触覚",
+            state?.let {
+                listOf(
+                    StatusParts.plain("出力 "), StatusParts.onOff(it.hapticsOn),
+                    StatusParts.plain("　触覚ボタン "), StatusParts.value(if (it.hapticsUi) "表示" else "非表示"),
+                    StatusParts.plain("　リセットボタン "), StatusParts.value(if (it.recenterUi) "表示" else "非表示"),
+                )
+            } ?: unknownState,
+            2,
+        ),
+        StatusRow("送り方", vm.deliveryStatusParts, 2),
+        StatusRow(
+            "手の見た目",
+            listOf(when (state?.handStyle) {
+                "ghost" -> StatusParts.value("ゴースト")
+                "skin" -> StatusParts.value("肌")
+                null -> StatusPart("-", StatusTone.WARN)
+                else -> StatusParts.value(state.handStyle)
+            }),
+            1,
+        ),
+        StatusRow("Hapbeat 宛先", if (adb) DeviceAddressFile.groupStatusParts(quest.address) else adbUnknown, 1),
+        StatusRow(
+            "左手メニュー",
+            if (adb) listOf(DemoInputFile.statePart(quest.demoInput), StatusParts.plain("（次の起動から）")) else adbUnknown,
+            1,
+        ),
+        StatusRow(
+            "UDP 7710",
+            vm.portStatus.let { (text, error) ->
+                when {
+                    text.isNotEmpty() -> listOf(StatusPart(text, if (error) StatusTone.BAD else StatusTone.VALUE))
+                    quest.respondedLastRound == true -> listOf(StatusPart("デモが応答しています", StatusTone.GOOD))
+                    else -> listOf(StatusPart("-", StatusTone.WARN))
+                }
+            },
+            2,
+        ),
     )
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp)) {
-        rows.forEach { (label, value) ->
+        rows.forEach { row ->
             Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                Text(label, Modifier.width(112.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // Fixed label column: a longer value never moves the values of the other rows.
+                Text(row.label, Modifier.width(112.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(
+                    statusText(row.parts), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                    minLines = row.lines, maxLines = row.lines, overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

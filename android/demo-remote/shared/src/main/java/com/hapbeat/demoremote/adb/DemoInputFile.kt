@@ -2,6 +2,8 @@ package com.hapbeat.demoremote.adb
 
 import com.hapbeat.demoremote.DemoApp
 import com.hapbeat.demoremote.DemoCatalog
+import com.hapbeat.demoremote.StatusPart
+import com.hapbeat.demoremote.StatusTone
 import com.hapbeat.demoremote.protocol.JsonBool
 import com.hapbeat.demoremote.protocol.JsonException
 import com.hapbeat.demoremote.protocol.JsonNumber
@@ -86,4 +88,14 @@ object DemoInputFile {
         summary.pauseGesture == true -> "有効"
         else -> "無効"
     }
+
+    /** [stateText] coloured: 有効 good, 無効 an ordinary value (chosen on purpose), 混在 / 未取得 a warning. */
+    fun statePart(summary: DemoInputSummary?): StatusPart = StatusPart(
+        stateText(summary),
+        when {
+            summary == null || summary.mixed -> StatusTone.WARN
+            summary.pauseGesture == true -> StatusTone.GOOD
+            else -> StatusTone.VALUE
+        },
+    )
 }

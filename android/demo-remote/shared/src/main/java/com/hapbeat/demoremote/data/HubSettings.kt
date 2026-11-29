@@ -1,6 +1,9 @@
 package com.hapbeat.demoremote.data
 
 import com.hapbeat.demoremote.DemoCatalog
+import com.hapbeat.demoremote.StatusPart
+import com.hapbeat.demoremote.StatusParts
+import com.hapbeat.demoremote.StatusTone
 import com.hapbeat.demoremote.protocol.AuthConfig
 import com.hapbeat.demoremote.protocol.DemoSwitchMessage
 import com.hapbeat.demoremote.protocol.DemoSwitchProtocol
@@ -120,15 +123,21 @@ object HubSettingsAccess {
      * MORPH in front ([frontDemoId]) uses its own per-demo `haptics_mode` ([morphOnHub]: the Hub's stored MORPH settings, null
      * while not read; a missing key is the descriptor default), any other demo the Hub's setting ([hub], null while not read).
      */
-    fun deliveryStatus(frontDemoId: String?, hub: HubSettingsSnapshot?, morphOnHub: Map<String, String>?): String {
+    fun deliveryStatus(frontDemoId: String?, hub: HubSettingsSnapshot?, morphOnHub: Map<String, String>?): String =
+        deliveryStatusParts(frontDemoId, hub, morphOnHub).joinToString("") { it.text }
+
+    /** [deliveryStatus] as "<setting>: " and the value, coloured by [StatusParts.delivery] (FIRE and stream differ). */
+    fun deliveryStatusParts(frontDemoId: String?, hub: HubSettingsSnapshot?, morphOnHub: Map<String, String>?): List<StatusPart> {
         if (frontDemoId == DemoCatalog.MORPH_ID) {
             val option = DemoCatalog.optionsFor(DemoCatalog.MORPH_ID).first { it.id == MORPH_HAPTICS_MODE }
-            if (morphOnHub == null) return "MORPH の触覚の方式（デモの設定）: 未取得"
+            val label = StatusParts.plain("MORPH の触覚の方式（デモの設定）: ")
+            if (morphOnHub == null) return listOf(label, StatusPart("未取得", StatusTone.WARN))
             val value = morphOnHub[option.id] ?: option.default
-            return "MORPH の触覚の方式（デモの設定）: ${option.values.firstOrNull { it.value == value }?.label ?: value}"
+            return listOf(label, StatusPart(option.values.firstOrNull { it.value == value }?.label ?: value, StatusParts.delivery(value)))
         }
-        if (hub == null) return "触覚の送り方（Hub の設定）: 未取得"
-        return "触覚の送り方（Hub の設定）: ${deliveryText(hub.hapticsDelivery) ?: "この Hub は未対応"}"
+        val label = StatusParts.plain("触覚の送り方（Hub の設定）: ")
+        if (hub == null) return listOf(label, StatusPart("未取得", StatusTone.WARN))
+        return listOf(label, StatusPart(deliveryText(hub.hapticsDelivery) ?: "この Hub は未対応", StatusParts.delivery(hub.hapticsDelivery)))
     }
 
     private const val MORPH_HAPTICS_MODE = "haptics_mode"

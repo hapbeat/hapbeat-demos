@@ -2,6 +2,8 @@ package com.hapbeat.demoremote.adb
 
 import com.hapbeat.demoremote.DemoApp
 import com.hapbeat.demoremote.DemoCatalog
+import com.hapbeat.demoremote.StatusPart
+import com.hapbeat.demoremote.StatusParts
 import com.hapbeat.demoremote.protocol.JsonException
 import com.hapbeat.demoremote.protocol.JsonNumber
 import com.hapbeat.demoremote.protocol.JsonObject
@@ -127,5 +129,11 @@ object DeviceAddressFile {
         if (summary.mixed) return "グループ 混在"
         val address = effective(summary.primary) ?: return "グループ --"
         return "グループ ${axisText(address.group)}"
+    }
+
+    /** [groupStatus] as "グループ " and its value: a group number or 指定なし as a value, 混在 / -- as a warning. */
+    fun groupStatusParts(summary: DeviceAddressSummary?): List<StatusPart> {
+        val known = summary != null && !summary.mixed && effective(summary.primary) != null
+        return listOf(StatusParts.plain("グループ "), StatusParts.known(groupStatus(summary).removePrefix("グループ "), known))
     }
 }

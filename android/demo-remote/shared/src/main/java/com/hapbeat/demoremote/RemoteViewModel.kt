@@ -296,8 +296,9 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
     fun demoSettingsEntry(demoId: String): DemoSettingsEntry? = selectedHubId?.let { DemoSettingsStore.entry(demoSettingsBook, it, demoId) }
 
     /** The selected HMD's haptics delivery as a setting (Hub's, or MORPH's own in front); "未取得" until read. */
-    val deliveryStatusText: String
-        get() = HubSettingsAccess.deliveryStatus(
+    /** The setting's name and its coloured value ([HubSettingsAccess.deliveryStatusParts]). */
+    val deliveryStatusParts: List<StatusPart>
+        get() = HubSettingsAccess.deliveryStatusParts(
             selectedQuest?.lastDemoId, selectedHubSettings, demoSettingsEntry(DemoCatalog.MORPH_ID)?.hub,
         )
 
