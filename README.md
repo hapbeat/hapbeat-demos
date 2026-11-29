@@ -48,9 +48,9 @@ Quest の画面を PC に映すには `tools/quest-mirror.cmd` をダブルク�
 
 ### 本体保存（FIRE）の準備
 
-会場の Wi-Fi が不安定でも単発の触覚が届くよう、Unity の 5 デモ（Boxing・Energy Duel・FPS・Volley・Hand Demo）は、単発のクリップを Hapbeat 本体に入れておき、コマンド（PLAY）で鳴らせる。EventMap・ゲームのコードは変えず、Demo Hub の設定で切り替える。
+会場の Wi-Fi が不安定でも単発の触覚が届くよう、Unity の 5 デモ（Boxing・Energy Duel・FPS・Volley・Hand Demo）と Unreal の 2 デモ（Safety Mill・T-Rex）は、単発のクリップを Hapbeat 本体に入れておき、コマンド（PLAY）で鳴らせる。EventMap・ゲームのコードは変えず、Demo Hub の設定で切り替える。
 
-1. Kit を作る: `python tools/device-kits/build-device-kits.py`（numpy、16 kHz でないクリップには scipy も使う）。各デモの repo の `haptics-fire.json`（Kit の名前と、本体に入れるクリップの名前の一覧）から、`device-kits/<kit>/`（git 対象外。`<kit>-manifest.json` と `install-clips/`、16 kHz PCM16）と、各デモの `Assets/Resources/HapbeatFireTable.json`（クリップ名 → event ID の表。Unity SDK が読む）を書く。最後に Kit ごとの event 数・秒数・容量の見積もりを表示する。`--demo fps` で 1 デモだけ、`--check` で書かずに変わるファイルだけを表示する。表が変わったデモは APK を作り直す。
+1. Kit を作る: `python tools/device-kits/build-device-kits.py`（numpy、16 kHz でないクリップには scipy も使う）。各デモの repo の `haptics-fire.json`（Kit の名前と、本体に入れるクリップの名前の一覧）から、`device-kits/<kit>/`（git 対象外。`<kit>-manifest.json` と `install-clips/`、16 kHz PCM16）と、各デモの `Assets/Resources/HapbeatFireTable.json`（クリップ名 → event ID の表。Unity SDK が読む。Unreal のデモは `Content/Hapbeat/FireTable/HapbeatFireTable.json` で、キーはクリップの asset 名 `HC_<名前>`、Unreal SDK の `UHapbeatDelivery` が読む）を書く。最後に Kit ごとの event 数・秒数・容量の見積もりを表示する。`--demo fps` で 1 デモだけ、`--check` で書かずに変わるファイルだけを表示する。表が変わったデモは APK を作り直す。
 2. Hapbeat へ入れる: `tools/device-kits/install-device-kits.cmd` をダブルクリックする（または `python tools/device-kits/install-device-kits.py`）。LAN の Hapbeat を一覧し、番号で選んだ台（`--all` で受信機すべて、`--ip <アドレス>` で直接指定）へ全 Kit を順に入れ、最後に本体の Kit の一覧と空きを読み、全 event が入ったかを表にする。`--dry-run` は計画の表示だけで、何も送らない。[hapbeat-helper](https://github.com/hapbeat/hapbeat-helper)（`pipx install hapbeat-helper`）が要る。helper の常駐が動いていればそれを経由し、動いていなければ TCP 7701 へ直接送る。
 3. Hub で切り替える: Demo Hub の設定「触覚の送り方」を「本体保存（FIRE）」にする（既定はストリーム）。対応しているデモにだけ渡る。
 
@@ -59,7 +59,7 @@ Quest の画面を PC に映すには `tools/quest-mirror.cmd` をダブルク�
 1. 本体で鳴らすのは、ループせず、再生中に強さ・左右を変えない単発だけ。ループと、再生中に強さ・左右を動かすもの（溜めのうなり、ParameterBinding の付いたものなど）は、FIRE にしてもストリームのまま鳴る。
 2. 本体が同時に鳴らせる単発は 2 本まで（ループ 1 本は別）。
 3. 本体の音声の領域は追記だけで、Kit を入れ直すたびに使う量が増える。空きが足りないときは送る前に止まるので、`--erase-first`（本体の Kit をすべて消してから入れる。ここで作っていない Kit も消える）で入れ直す。
-4. 本体で鳴らすときの強さは 1 が上限（SDK が 0〜1 に収める）。ストリームで 1 を超えるゲインを送っていた単発は、FIRE では弱くなることがある。
+4. 強さはストリームと同じ決め方（ゲイン 1 で Studio で決めた大きさ、1 を超えるとそれより大きい。上限なし）。同じ entry・同じゲインなら、FIRE でもストリームでも同じ大きさになる。
 
 ## 4. 独立 APK の切替
 

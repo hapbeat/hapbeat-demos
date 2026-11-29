@@ -1,14 +1,19 @@
-"""Build the device Kits for "device storage + FIRE" playback, one per Unity demo.
+"""Build the device Kits for "device storage + FIRE" playback, one per demo (Unity and Unreal).
 
 Each demo lists its one-shot clips in <demo repo>/haptics-fire.json:
   {"kit": "fps-kit", "clip_dirs": ["Assets/FPS/Haptics/Clips"], "clips": ["gunshot_1", ...]}
 `clips` are AudioClip names (WAV file names without the extension) that never loop and whose gain / pan
-the game does not move while they play. The tool writes
+the game does not move while they play. An Unreal demo (a repo with a .uproject) lists the WAV names of its
+Kit's stream-clips and names the clip asset prefix: {"kit": ..., "clip_dirs": ["Content/Hapbeat/Kit/<kit>/
+stream-clips"], "clip_asset_prefix": "HC_", "clips": [...]}; its table is keyed by the UHapbeatClip asset
+name (<prefix><clip>). The tool writes
   hapbeat-demos/device-kits/<kit>/<kit>-manifest.json + install-clips/*.wav   (git-ignored; Kit schema 2.0.0,
       contracts specs/kit-format.md: `events` = <kit>.<basename>, `install_clips` metadata, 16 kHz PCM16,
       channel count kept)
   <demo repo>/Assets/Resources/HapbeatFireTable.json (+ .meta)   (Unity SDK HapbeatFireTable:
       {"version": 1, "kit": ..., "clips": {"<AudioClip.name>": "<kit>.<basename>"}})
+  <Unreal demo repo>/Content/Hapbeat/FireTable/HapbeatFireTable.json   (Unreal SDK UHapbeatDelivery, same
+      format, keyed by the clip asset name; the SDK stages it with the build)
 Files are written only when their content changes, so a second run with the same inputs changes nothing.
 Nothing is played back and nothing is sent to a device (install-device-kits.py does that).
 
@@ -18,7 +23,7 @@ Nothing is played back and nothing is sent to a device (install-device-kits.py d
 
 Checks (the run fails on any of them): each clip found exactly once in clip_dirs; no other audio file with
 the same name and different content anywhere under the demo's Assets (the FIRE table is keyed by
-AudioClip.name); Kit and event names match contracts; the manifest validates against the contracts schema
+AudioClip.name; for Unreal: at most one <prefix><clip>.uasset under Content, the asset the table names); Kit and event names match contracts; the manifest validates against the contracts schema
 (when jsonschema and the schema are available); all Kits on disk together stay within 256 events and the
 4 MB audio budget (estimated as IMA ADPCM, 4 bits per sample and channel).
 Requires numpy, and scipy when a clip has to be resampled.
@@ -43,9 +48,12 @@ DEMOS = {
     'fps': DEMOS_ROOT / 'unity' / 'fps',
     'gloveball': DEMOS_ROOT / 'unity' / 'gloveball',
     'handdemo': DEMOS_ROOT / 'unity' / 'handdemo',
+    'safety-mill': DEMOS_ROOT / 'unreal' / 'safety-mill-vr',
+    'trex-encounter': DEMOS_ROOT / 'unreal' / 'trex-encounter',
 }
 CONFIG_NAME = 'haptics-fire.json'
 TABLE_PATH = Path('Assets') / 'Resources' / 'HapbeatFireTable.json'
+UNREAL_TABLE_PATH = Path('Content') / 'Hapbeat' / 'FireTable' / 'HapbeatFireTable.json'
 # Workspace layout (hapbeat-sdk-workspace): contracts sits next to hapbeat-demos.
 DEFAULT_SCHEMA = DEMOS_ROOT.parent / 'repos-core' / 'hapbeat-contracts' / 'schemas' / 'kit-manifest.schema.json'
 
@@ -184,7 +192,14 @@ def load_config(demo, repo):
         raise BuildError(f'{demo}: "clips" must be a list of clip names')
     if len(set(clips)) != len(clips):
         raise BuildError(f'{demo}: "clips" lists a clip twice')
-    return kit, clip_dirs, clips
+    prefix = config.get('clip_asset_prefix', '')
+    if not isinstance(prefix, str):
+        raise BuildError(f'{demo}: "clip_asset_prefix" must be a string')
+    return kit, clip_dirs, clips, prefix
+
+
+def is_unreal(repo):
+    return any(repo.glob('*.uproject'))
 
 
 def find_clip(demo, repo, clip_dirs, name):
@@ -200,8 +215,18 @@ def find_clip(demo, repo, clip_dirs, name):
 
 
 def build_demo(demo, repo, writer, schema):
-    kit, clip_dirs, clips = load_config(demo, repo)
-    index = audio_index(repo / 'Assets')
+    kit, clip_dirs, clips, prefix = load_config(demo, repo)
+    unreal = is_unreal(repo)
+    if unreal and not prefix:
+        raise BuildError(f'{demo}: an Unreal demo needs "clip_asset_prefix" (the UHapbeatClip asset name prefix)')
+    if not unreal and prefix:
+        raise BuildError(f'{demo}: "clip_asset_prefix" is for Unreal demos (Unity keys the table by AudioClip.name)')
+    # Unity: other audio files of the same name (AudioClip.name is the key). Unreal: the clip assets.
+    index = {} if unreal else audio_index(repo / 'Assets')
+    assets = {}
+    if unreal:
+        for p in (repo / 'Content').rglob(prefix + '*.uasset'):
+            assets.setdefault(p.stem, []).append(p)
     kit_dir = OUT_ROOT / kit
     clips_dir = kit_dir / 'install-clips'
 
@@ -218,6 +243,12 @@ def build_demo(demo, repo, writer, schema):
                 raise BuildError(f'{demo}: AudioClip name {name} is also {other.relative_to(repo)} with other '
                                  'content; the FIRE table is keyed by name, so this clip cannot be listed')
             notes.append(f'{name}: the same file is also at {other.relative_to(repo).as_posix()} (identical)')
+        key = prefix + name
+        if unreal:
+            found = assets.get(key, [])
+            if len(found) != 1:
+                raise BuildError(f'{demo}: clip asset {key} found {len(found)} times under Content (need exactly 1; '
+                                 'import the Kit into the project first)')
 
         basename = event_basename(name)
         if not EVENT_BASENAME.match(basename):
@@ -236,7 +267,7 @@ def build_demo(demo, repo, writer, schema):
         writer.write(clips_dir / file_name, data)
         events[event_id] = {'clip': file_name, 'description': f'{name} (one-shot, played by FIRE)'}
         install_clips[file_name] = meta
-        table[name] = event_id
+        table[key] = event_id
         seconds += frames / TARGET_RATE
         estimate += math.ceil(frames * meta['channels'] * ADPCM_BYTES_PER_SAMPLE)
 
@@ -259,10 +290,10 @@ def build_demo(demo, repo, writer, schema):
     validate_manifest(manifest, kit_dir, schema, writer)
     writer.write(kit_dir / f'{kit}-manifest.json', json_text(manifest))
 
-    table_path = repo / TABLE_PATH
+    table_path = repo / (UNREAL_TABLE_PATH if unreal else TABLE_PATH)
     writer.write(table_path, json_text({'version': 1, 'kit': kit, 'clips': dict(sorted(table.items()))}))
     meta_path = table_path.with_name(table_path.name + '.meta')
-    if not meta_path.exists():
+    if not unreal and not meta_path.exists():
         writer.write(meta_path, 'fileFormatVersion: 2\n'
                                 f'guid: {uuid.uuid4().hex}\n'
                                 'TextScriptImporter:\n'
@@ -339,9 +370,9 @@ def main():
         print(f'error: {exc}', file=sys.stderr)
         return 1
 
-    print(f'{"demo":<12} {"kit":<16} {"events":>6} {"seconds":>8} {"est. KB":>8}')
+    print(f'{"demo":<15} {"kit":<21} {"events":>6} {"seconds":>8} {"est. KB":>8}')
     for r in rows:
-        print(f'{r["demo"]:<12} {r["kit"]:<16} {r["events"]:>6} {r["seconds"]:>8.2f} {r["bytes"] / 1024:>8.1f}')
+        print(f'{r["demo"]:<15} {r["kit"]:<21} {r["events"]:>6} {r["seconds"]:>8.2f} {r["bytes"] / 1024:>8.1f}')
         for note in r['notes']:
             print(f'    {note}')
 

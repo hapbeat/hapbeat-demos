@@ -94,13 +94,19 @@ public:
     int32 GetStepIndex() const {return bSessionActive?Ticket.Index:0;}
     int32 GetStepCount() const {return bSessionActive?Ticket.Steps.Num():0;}
     /**
-     * How this runtime sends its haptics (specs/demo-session.md, 触覚の送り方): "fire" only in session mode with a fire
-     * ticket and a descriptor that lists "fire", else "stream". Read only for now (the Unreal SDK is connected later).
+     * How this runtime sends its haptics (specs/demo-session.md, 触覚の送り方). Only for a descriptor that lists "fire":
+     * in session mode the ticket's value (omitted = "stream"), kept on the device; without a ticket the value the last
+     * ticket brought. "stream" otherwise. At start a value is applied to the Hapbeat SDK (UHapbeatDelivery); without one
+     * the SDK keeps its own default (stream, or -HapbeatDeliveryFire).
      */
-    FString GetHapticsDelivery() const
-    {
-        return bSessionActive&&bHasDescriptor&&Descriptor.SupportsFireDelivery()&&Ticket.HapticsDelivery==TEXT("fire")?TEXT("fire"):TEXT("stream");
-    }
+    FString GetHapticsDelivery() const {return HapticsDelivery.Get(TEXT("stream"));}
+    /**
+     * The 触覚の送り方 to apply (as Unity's com.hapbeat.demo-switch DemoSession): unset unless the descriptor lists "fire";
+     * then the ticket's value in session mode (bOutStore: keep it for launches without a ticket), else Stored (an
+     * unreadable stored value is "stream"), unset when nothing was stored.
+     */
+    static TOptional<FString> ResolveHapticsDelivery(bool bDescriptorSupportsFire,bool bSessionActive,const FString& TicketValue,
+        const TOptional<FString>& Stored,bool& bOutStore);
 
     /**
      * Session mode only: shows the completion panel (at the world's UHapbeatDemoSessionPanelAnchor, else in front
@@ -228,6 +234,8 @@ private:
     void Load(const FString& DescriptorJson,bool bDescriptorRead,const FString& TicketJson,bool bTicketPresent);
     /** hapbeat-device.json -> UHapbeatSubsystem::SetAddressOverride(persist: false). Nothing without a file. */
     void ApplyDeviceAddress();
+    /** HapticsDelivery -> UHapbeatDelivery::SetDeliveryMode (when the SDK has it). Nothing while unset. */
+    void ApplyHapticsDelivery();
     bool IsControlAllowed(const FString& Action) const;
     EHapbeatControlResult ExecuteControl(const FString& Action);
     FHapbeatSessionPointerInput ReadPointers(APlayerController* PlayerController) const;
@@ -268,6 +276,8 @@ private:
     FHapbeatDemoSessionDescriptor Descriptor;
     FHapbeatDemoSessionTicket Ticket;
     TMap<FString,FString> Options;
+    /** ResolveHapticsDelivery at Load. */
+    TOptional<FString> HapticsDelivery;
     FHapbeatDemoSwitchReceiver Receiver;
     TWeakObjectPtr<AHapbeatDemoSessionUi> Ui;
     FHapbeatPauseSettings PauseSettings;

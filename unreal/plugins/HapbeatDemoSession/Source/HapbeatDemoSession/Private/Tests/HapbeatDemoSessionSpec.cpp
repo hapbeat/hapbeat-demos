@@ -251,6 +251,22 @@ void FHapbeatDemoSessionSpec::Define()
             for(const TCHAR* Bad:{TEXT("[]"),TEXT("[\"clip\"]"),TEXT("[\"fire\",\"fire\"]"),TEXT("\"fire\""),TEXT("[1]")})
                 TestFalse(FString::Printf(TEXT("haptics_delivery %s"),Bad),FHapbeatDemoSessionDescriptor::Parse(With.Replace(TEXT("[\"stream\"]"),Bad),D,Error));
         });
+        It(TEXT("keeps and applies haptics_delivery only for a descriptor with fire"),[this]()
+        {
+            const auto Resolve=[](bool bFire,bool bSession,const TCHAR* Ticket,TOptional<FString> Stored,bool& bStore)
+                {return UHapbeatDemoSessionSubsystem::ResolveHapticsDelivery(bFire,bSession,Ticket,Stored,bStore);};
+            bool bStore=true;
+            TestFalse(TEXT("no fire in the descriptor: nothing applied"),Resolve(false,true,TEXT("fire"),FString(TEXT("fire")),bStore).IsSet());
+            TestFalse(TEXT("... nor kept"),bStore);
+            TestEqual(TEXT("session: the ticket's fire"),Resolve(true,true,TEXT("fire"),{},bStore).Get(TEXT("")),FString(TEXT("fire")));
+            TestTrue(TEXT("... kept"),bStore);
+            TestEqual(TEXT("session without the field: back to stream"),Resolve(true,true,TEXT("stream"),FString(TEXT("fire")),bStore).Get(TEXT("")),FString(TEXT("stream")));
+            TestTrue(TEXT("... kept"),bStore);
+            TestEqual(TEXT("no ticket: the stored value"),Resolve(true,false,TEXT("stream"),FString(TEXT("fire")),bStore).Get(TEXT("")),FString(TEXT("fire")));
+            TestFalse(TEXT("... not rewritten"),bStore);
+            TestFalse(TEXT("no ticket, nothing stored: the SDK default holds"),Resolve(true,false,TEXT("stream"),{},bStore).IsSet());
+            TestEqual(TEXT("an unreadable stored value is stream"),Resolve(true,false,TEXT("stream"),FString(TEXT("Fire")),bStore).Get(TEXT("")),FString(TEXT("stream")));
+        });
         It(TEXT("rejects invalid descriptors"),[this]()
         {
             FHapbeatDemoSessionDescriptor D;FString Error;

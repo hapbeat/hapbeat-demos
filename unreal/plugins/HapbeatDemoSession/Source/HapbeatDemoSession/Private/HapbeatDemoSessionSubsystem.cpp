@@ -6,6 +6,14 @@
 #include "HapbeatDemoSessionUi.h"
 #include "HapbeatDemoSessionPanelAnchor.h"
 #include "HapbeatSubsystem.h"
+// UHapbeatDelivery (触覚の送り方) is in the Hapbeat SDK from the fire-delivery change on; an older SDK copy still compiles
+// and then streams every clip.
+#if __has_include("HapbeatDelivery.h")
+#include "HapbeatDelivery.h"
+#define HAPBEAT_DEMO_SESSION_HAS_DELIVERY 1
+#else
+#define HAPBEAT_DEMO_SESSION_HAS_DELIVERY 0
+#endif
 #include "AudioDevice.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/PoseableMeshComponent.h"
@@ -20,6 +28,8 @@
 #include "InputCoreTypes.h"
 #include "Misc/App.h"
 #include "Misc/CoreDelegates.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 
 DEFINE_LOG_CATEGORY(LogHapbeatDemoSession);
 
@@ -71,6 +81,20 @@ void UHapbeatDemoSessionSubsystem::Load(const FString& DescriptorJson,bool bDesc
     TArray<FString> Warnings;
     Options=bHasDescriptor?HapbeatDemoSession::ResolveOptions(Descriptor,bSessionActive?Ticket.Steps[Ticket.Index].Options:TArray<TPair<FString,FString>>(),bSessionActive?&Warnings:nullptr):TMap<FString,FString>();
     for(const FString& W:Warnings) UE_LOG(LogHapbeatDemoSession,Warning,TEXT("DEMO_SESSION_OPTION %s"),*W);
+    // 触覚の送り方: a descriptor that lists fire keeps the ticket's value for launches without a ticket.
+    {
+        const FString StorePath=FPaths::Combine(FPaths::ProjectSavedDir(),TEXT("HapbeatDemoSession"),TEXT("haptics-delivery.txt"));
+        TOptional<FString> Stored;
+        FString StoredText;
+        if(bHasDescriptor&&Descriptor.SupportsFireDelivery()&&FFileHelper::LoadFileToString(StoredText,*StorePath)) Stored=StoredText.TrimStartAndEnd();
+        bool bStore=false;
+        HapticsDelivery=ResolveHapticsDelivery(bHasDescriptor&&Descriptor.SupportsFireDelivery(),bSessionActive,Ticket.HapticsDelivery,Stored,bStore);
+        if(Stored.IsSet()&&!bSessionActive&&*HapticsDelivery!=*Stored)
+            UE_LOG(LogHapbeatDemoSession,Warning,TEXT("DEMO_SESSION_HAPTICS_DELIVERY stored value %s is invalid; using stream"),**Stored);
+        if(bStore&&!FFileHelper::SaveStringToFile(*HapticsDelivery,*StorePath))
+            UE_LOG(LogHapbeatDemoSession,Warning,TEXT("DEMO_SESSION_HAPTICS_DELIVERY could not keep %s at %s"),**HapticsDelivery,*StorePath);
+        ApplyHapticsDelivery();
+    }
     // Every step starts with haptics on; the button's visibility carries over the session.
     bHapticsEnabled=true;
     bHapticsUiVisible=bSessionActive&&Ticket.bHapticsUi;
@@ -83,6 +107,33 @@ void UHapbeatDemoSessionSubsystem::Load(const FString& DescriptorJson,bool bDesc
         Receiver.GetState=[this](){return GetSwitchState();};
         Receiver.Configure(Descriptor.DemoId);
     }
+}
+
+TOptional<FString> UHapbeatDemoSessionSubsystem::ResolveHapticsDelivery(bool bDescriptorSupportsFire,bool bSessionActive,
+    const FString& TicketValue,const TOptional<FString>& Stored,bool& bOutStore)
+{
+    bOutStore=false;
+    if(!bDescriptorSupportsFire) return {};
+    const auto Valid=[](const FString& V){return V.Equals(TEXT("stream"),ESearchCase::CaseSensitive)||V.Equals(TEXT("fire"),ESearchCase::CaseSensitive);};
+    if(bSessionActive) {
+        // A ticket's value is validated at parse; anything else here would be a bug, and streams.
+        bOutStore=true;
+        return Valid(TicketValue)?TicketValue:FString(TEXT("stream"));
+    }
+    if(!Stored.IsSet()) return {};
+    return Valid(*Stored)?*Stored:FString(TEXT("stream"));
+}
+
+void UHapbeatDemoSessionSubsystem::ApplyHapticsDelivery()
+{
+    if(!HapticsDelivery.IsSet()) return;
+#if HAPBEAT_DEMO_SESSION_HAS_DELIVERY
+    UHapbeatDelivery::SetDeliveryMode(*HapticsDelivery==TEXT("fire")?EHapbeatDeliveryMode::Fire:EHapbeatDeliveryMode::Stream);
+    UE_LOG(LogHapbeatDemoSession,Display,TEXT("HAPBEAT_HAPTICS_DELIVERY %s fire_table=%d kit=%s"),**HapticsDelivery,
+        UHapbeatDelivery::GetFireTableCount(),*UHapbeatDelivery::GetFireTableKit());
+#else
+    UE_LOG(LogHapbeatDemoSession,Warning,TEXT("DEMO_SESSION_HAPTICS_DELIVERY %s not applied: this Hapbeat SDK has no UHapbeatDelivery (it streams every clip)"),**HapticsDelivery);
+#endif
 }
 
 void UHapbeatDemoSessionSubsystem::ApplyDeviceAddress()
