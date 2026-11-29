@@ -31,6 +31,62 @@ namespace Hapbeat.DemoHub.Tests
             if (Directory.Exists(_directory)) Directory.Delete(_directory, true);
         }
 
+        // hapbeat-contracts fixtures/sample-demo-session.json descriptor_fire.
+        const string FireDescriptor = @"{""version"":1,""demo_id"":""fps"",""title"":{""ja"":""FPS"",""en"":""FPS""},""minutes"":3,""supports"":{""haptics_toggle"":true},""haptics_delivery"":[""stream"",""fire""],""options"":[]}";
+
+        List<DemoSessionCatalogEntry> CatalogWithFire(out DemoSessionDescriptor fps)
+        {
+            Assert.That(DemoSessionDescriptor.TryParse(FireDescriptor, out fps, out var error), Is.True, error);
+            return new List<DemoSessionCatalogEntry>(_catalog) { new DemoSessionCatalogEntry(fps, "jp.hapbeat.fps", "com.unity3d.player.UnityPlayerGameActivity", "FPS") };
+        }
+
+        [Test]
+        public void HapticsDeliveryIsSavedAndStreamByDefault()
+        {
+            var settings = new HubSettings();
+            Assert.That(settings.HapticsDelivery, Is.EqualTo(DemoHapticsDelivery.Stream));
+            settings.HapticsDelivery = DemoHapticsDelivery.Fire;
+            Assert.That(HubSettings.TryFromJson(settings.ToJson(), out var loaded), Is.True);
+            Assert.That(loaded.HapticsDelivery, Is.EqualTo(DemoHapticsDelivery.Fire));
+            foreach (var old in new[] { "{\"version\":1}", "{\"version\":1,\"haptics_delivery\":\"clip\"}", "{\"version\":1,\"haptics_delivery\":1}" })
+            {
+                Assert.That(HubSettings.TryFromJson(old, out loaded), Is.True, old);
+                Assert.That(loaded.HapticsDelivery, Is.EqualTo(DemoHapticsDelivery.Stream), old);
+            }
+        }
+
+        [Test]
+        public void FireIsWrittenOnlyWhenEveryStepDeclaresIt()
+        {
+            var catalog = CatalogWithFire(out var fps);
+            var finish = new DemoSessionComponent("jp.hapbeat.demohub", "com.unity3d.player.UnityPlayerGameActivity");
+            DemoSessionTicket Build(HubPlan plan, DemoHapticsDelivery delivery) => plan.BuildTicket(catalog, finish, DemoSessionTicket.NewSessionId(), false,
+                DemoHandStyle.Ghost, false, null, new HubDemoSettings(), delivery);
+
+            var single = HubPlan.Single(fps, new HubDemoSettings());
+            Assert.That(Build(single, DemoHapticsDelivery.Fire).ToJson(), Does.Contain("\"haptics_delivery\":\"fire\""));
+            Assert.That(Build(single, DemoHapticsDelivery.Stream).ToJson(), Does.Not.Contain("haptics_delivery"), "stream is never written.");
+
+            // The Unreal demo (no haptics_delivery in its descriptor) never receives it, alone or in a plan with a fire demo.
+            Assert.That(Build(HubPlan.Single(_trex, new HubDemoSettings()), DemoHapticsDelivery.Fire).ToJson(), Does.Not.Contain("haptics_delivery"));
+            var mixed = new HubPlan();
+            mixed.Add(fps);
+            mixed.Add(_trex);
+            LogAssert.Expect(LogType.Warning, new Regex("do not declare fire: trex-encounter"));
+            var ticket = Build(mixed, DemoHapticsDelivery.Fire);
+            Assert.That(ticket.HapticsDelivery, Is.EqualTo(DemoHapticsDelivery.Stream));
+            Assert.That(ticket.ToJson(), Does.Not.Contain("haptics_delivery"));
+            Assert.That(DemoSessionTicket.TryParse(Build(single, DemoHapticsDelivery.Fire).ToJson(), out var parsed, out var error), Is.True, error);
+            Assert.That(parsed.HapticsDelivery, Is.EqualTo(DemoHapticsDelivery.Fire));
+
+            // The start extra and HUB_START take the Hub's setting too.
+            var settings = new HubSettings { HapticsDelivery = DemoHapticsDelivery.Fire };
+            Assert.That(HubStartRequest.TryParse("{\"version\":1,\"demo_id\":\"fps\"}", out var request, out error), Is.True, error);
+            var presets = new[] { new HubPlan(), new HubPlan(), new HubPlan() };
+            Assert.That(request.BuildTicket(presets, catalog, finish, DemoSessionTicket.NewSessionId(), settings, new HubDemoSettings(), out error).HapticsDelivery,
+                Is.EqualTo(DemoHapticsDelivery.Fire), error);
+        }
+
         [Test]
         public void TopShowsOnlyVisibleInstalledItems()
         {
@@ -1054,7 +1110,7 @@ namespace Hapbeat.DemoHub.Tests
                 Assert.That(offending, Is.EqualTo("fps"));
                 Assert.That(controller.CheckVisibleDemos(new[] { "boxing" }, out offending), Is.EqualTo(DemoSwitchPresetCheck.Ok));
 
-                Assert.That(controller.TryStoreSettings(true, true, DemoHandStyle.Skin, 70, false, new[] { "boxing" }, out var error), Is.True, error);
+                Assert.That(controller.TryStoreSettings(true, true, DemoHandStyle.Skin, 70, false, DemoHapticsDelivery.Fire, new[] { "boxing" }, out var error), Is.True, error);
                 Assert.That(controller.Settings.VisibleDemos, Is.EquivalentTo(new[] { "boxing", "not-installed" }), "Installed tiles as sent; others kept.");
                 Assert.That(controller.Settings.Revision, Is.EqualTo(revision + 1));
                 Assert.That(DemoSession.RecenterUiVisible, Is.True, "The Hub's own button follows at once.");
@@ -1063,10 +1119,13 @@ namespace Hapbeat.DemoHub.Tests
                 Assert.That(saved.HandStyle, Is.EqualTo(DemoHandStyle.Skin));
                 Assert.That(saved.NarrationVolume, Is.EqualTo(70));
                 Assert.That(controller.ReadSettings().NarrationVolume, Is.EqualTo(70));
+                Assert.That(saved.HapticsDelivery, Is.EqualTo(DemoHapticsDelivery.Fire));
+                Assert.That(controller.ReadSettings().HapticsDelivery, Is.EqualTo(DemoHapticsDelivery.Fire));
                 Assert.That(saved.Revision, Is.EqualTo(revision + 1));
                 Assert.That(Buttons(controller).Select(b => b.Label), Has.Member("ボクシング"), "The top screen shows the new tile.");
 
-                Assert.That(controller.TryStoreSettings(false, false, DemoHandStyle.Ghost, 50, true, new string[0], out error), Is.True, error);
+                Assert.That(controller.TryStoreSettings(false, false, DemoHandStyle.Ghost, 50, true, null, new string[0], out error), Is.True, error);
+                Assert.That(store.LoadSettings().HapticsDelivery, Is.EqualTo(DemoHapticsDelivery.Fire), "A controller that does not send it keeps the Hub's value.");
                 Assert.That(Texts(controller), Has.Member(HubText.StaffWaitingNote), "The staff waiting screen is shown at once.");
                 Assert.That(controller.Settings.VisibleDemos, Is.EquivalentTo(new[] { "not-installed" }));
 

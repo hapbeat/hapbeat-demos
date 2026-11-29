@@ -167,12 +167,15 @@ namespace Hapbeat.DemoHub
         /// <paramref name="demoSettings"/> (contracts "デモごとの設定"): a `scope: device` option always has the per-demo value (a
         /// step's own value is ignored with a warning); a session option has the step's value, else the descriptor default, so a
         /// preset or plan starts as its editor shows it (step-less starts fill the step first, <see cref="Single"/>).
-        /// <paramref name="narrationVolume"/> null omits `narration_volume` (<see cref="HubSettings.TicketNarrationVolume"/>).
+        /// <paramref name="narrationVolume"/> null omits `narration_volume` (<see cref="HubSettings.TicketNarrationVolume"/>);
+        /// <paramref name="hapticsDelivery"/> is the Hub's setting, written only as <see cref="TicketHapticsDelivery"/> allows.
         /// Returns null when no step is installed.
         /// </summary>
         public DemoSessionTicket BuildTicket(IReadOnlyList<DemoSessionCatalogEntry> catalog, DemoSessionComponent finish, string sessionId, bool hapticsUi,
-            DemoHandStyle handStyle, bool recenterUi, int? narrationVolume, HubDemoSettings demoSettings)
+            DemoHandStyle handStyle, bool recenterUi, int? narrationVolume, HubDemoSettings demoSettings,
+            DemoHapticsDelivery hapticsDelivery = DemoHapticsDelivery.Stream)
         {
+            var descriptors = new List<DemoSessionDescriptor>();
             var steps = new List<DemoSessionStep>();
             foreach (var step in Steps)
             {
@@ -181,8 +184,24 @@ namespace Hapbeat.DemoHub
                 var resolved = new HubPlanStep(step.DemoId, ResolveOptions(step, entry.Descriptor, demoSettings), step.Retry);
                 var options = entry.Descriptor.Normalize(resolved.Options, null);
                 steps.Add(new DemoSessionStep(step.DemoId, Title(resolved, entry), entry.PackageName, entry.ActivityName, options, step.Retry));
+                descriptors.Add(entry.Descriptor);
             }
-            return steps.Count == 0 ? null : new DemoSessionTicket(sessionId, 0, hapticsUi, steps, finish, handStyle, recenterUi, narrationVolume);
+            return steps.Count == 0 ? null : new DemoSessionTicket(sessionId, 0, hapticsUi, steps, finish, handStyle, recenterUi, narrationVolume,
+                TicketHapticsDelivery(hapticsDelivery, descriptors));
+        }
+
+        /// <summary>
+        /// The ticket's `haptics_delivery` (contracts demo-session.md 触覚の送り方): fire only when the Hub's setting is fire and the
+        /// descriptor of every step (null: not installed) declares fire, because the ticket reaches every step and a runtime that
+        /// does not know the field rejects the whole ticket. Otherwise stream (not written), with a warning when fire was set.
+        /// </summary>
+        public static DemoHapticsDelivery TicketHapticsDelivery(DemoHapticsDelivery setting, IEnumerable<DemoSessionDescriptor> descriptors)
+        {
+            if (setting != DemoHapticsDelivery.Fire) return DemoHapticsDelivery.Stream;
+            var streamOnly = descriptors.Where(d => d == null || !d.SupportsFireDelivery).Select(d => d?.DemoId ?? "?").ToList();
+            if (streamOnly.Count == 0) return DemoHapticsDelivery.Fire;
+            Debug.LogWarning("[Demo Hub] haptics_delivery fire: the session streams, because these demos do not declare fire: " + string.Join(", ", streamOnly));
+            return DemoHapticsDelivery.Stream;
         }
 
         /// <summary>

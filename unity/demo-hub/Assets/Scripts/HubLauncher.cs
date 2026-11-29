@@ -13,7 +13,7 @@ namespace Hapbeat.DemoHub
     /// <summary>
     /// Operator settings from the manage screen: which presets and demos the top screen offers, the
     /// initial `haptics_ui` of every launch, the M5 staff waiting mode, the shared hands' look
-    /// (`hand_style` of every launch and the Hub's own hands) and the narration volume of every launch.
+    /// (`hand_style` of every launch and the Hub's own hands), the narration volume and the haptics delivery of every launch.
     /// Stored as hub-settings.json.
     /// </summary>
     public sealed class HubSettings
@@ -30,6 +30,11 @@ namespace Hapbeat.DemoHub
         public bool RecenterUi { get; set; }
         /// <summary>`narration_volume` of every launch: 0..100 in steps of 10 (default 50, <see cref="DemoNarration"/>).</summary>
         public int NarrationVolume { get; set; } = DemoSwitchSettings.DefaultNarrationVolume;
+        /// <summary>
+        /// `haptics_delivery` of every launch (default stream); a ticket carries fire only when every step declares it
+        /// (<see cref="HubPlan.TicketHapticsDelivery"/>).
+        /// </summary>
+        public DemoHapticsDelivery HapticsDelivery { get; set; } = DemoHapticsDelivery.Stream;
         /// <summary>Increased on every save of the settings (<see cref="HubPlanStore.SaveSettings"/>): manage screen, HUB_SETTINGS_SET, a preset's `visible`.</summary>
         public long Revision { get; set; }
         /// <summary>
@@ -55,6 +60,7 @@ namespace Hapbeat.DemoHub
             ["hand_style"] = DemoHandStyles.ToValue(HandStyle),
             ["recenter_ui"] = RecenterUi,
             ["narration_volume"] = NarrationVolume,
+            ["haptics_delivery"] = DemoHapticsDeliveries.ToValue(HapticsDelivery),
             ["hub_id"] = HubId
         }.ToString(Formatting.Indented);
 
@@ -73,7 +79,10 @@ namespace Hapbeat.DemoHub
                     RecenterUi = root.Value<bool?>("recenter_ui") ?? false,
                     // Files from before the narration volume, or an invalid value: the default.
                     NarrationVolume = root["narration_volume"] is JValue volume && volume.Type == JTokenType.Integer
-                        && DemoNarration.IsValidVolume(volume.Value<long>()) ? volume.Value<int>() : DemoSwitchSettings.DefaultNarrationVolume
+                        && DemoNarration.IsValidVolume(volume.Value<long>()) ? volume.Value<int>() : DemoSwitchSettings.DefaultNarrationVolume,
+                    // Files from before the haptics delivery, or an invalid value: stream.
+                    HapticsDelivery = root["haptics_delivery"] is JValue delivery && delivery.Type == JTokenType.String
+                        && DemoHapticsDeliveries.TryParse(delivery.Value<string>(), out var parsedDelivery) ? parsedDelivery : DemoHapticsDelivery.Stream
                 };
                 if (root["hub_id"] is JValue hubId && hubId.Type == JTokenType.String && DemoSwitchHub.IsHubId(hubId.Value<string>()))
                     result.HubId = hubId.Value<string>();
@@ -428,7 +437,7 @@ namespace Hapbeat.DemoHub
         /// options and retry (unknown options and values are left out with a warning; an option a step does not give is the
         /// descriptor default, while for <see cref="DemoId"/> it comes from the per-demo settings <paramref name="demoSettings"/>,
         /// which also decide every `scope: device` option); finish = this Hub,
-        /// and the manage screen's haptics UI, 視線をリセット, hand style and narration volume. Null with <paramref name="error"/> (shown on the
+        /// and the manage screen's haptics UI, 視線をリセット, hand style, narration volume and haptics delivery. Null with <paramref name="error"/> (shown on the
         /// top screen) when nothing installed can start, or when any external plan step is not installed.
         /// </summary>
         public DemoSessionTicket BuildTicket(IReadOnlyList<HubPlan> presets, IReadOnlyList<DemoSessionCatalogEntry> catalog,
@@ -471,7 +480,7 @@ namespace Hapbeat.DemoHub
                 error = HubText.StartNotInstalled + DemoId;
             }
             var ticket = plan.BuildTicket(catalog, finish, sessionId, settings.HapticsUi, settings.HandStyle, settings.RecenterUi,
-                settings.TicketNarrationVolume, demoSettings);
+                settings.TicketNarrationVolume, demoSettings, settings.HapticsDelivery);
             if (ticket != null) error = null;
             return ticket;
         }

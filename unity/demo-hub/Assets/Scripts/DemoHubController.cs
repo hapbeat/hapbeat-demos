@@ -58,6 +58,10 @@ namespace Hapbeat.DemoHub
         public const string NarrationDown = "−";
         public const string NarrationUp = "＋";
         public const string NarrationVolumeNote = "全デモがナレーション対応版になってから変えてください";
+        public const string HapticsDeliveryStream = "触覚の送り方：ストリーム";
+        public const string HapticsDeliveryFire = "触覚の送り方：本体保存（FIRE）";
+        public const string HapticsDeliveryNote = "本体保存は、Kit を入れた Hapbeat が必要。対応していないデモはストリームのまま";
+        public const string FireCapable = "（FIRE 対応）";
         public const string Done = "完了";
         public const string SaveFailed = "保存できませんでした";
         public const string FinishedMessage = "体験は以上です。\nヘッドセットを外してください";
@@ -119,6 +123,8 @@ namespace Hapbeat.DemoHub
         private const float FooterButtonWidth = 190f;
         private const float DoneWidth = 120f;
         private const float HapticsTestWidth = 140f;
+        /// <summary>Fits the longer of the two haptics delivery labels, so switching never moves anything.</summary>
+        private const float HapticsDeliveryWidth = 240f;
         private const float FooterGap = 8f;
         /// <summary>Long press on a row's grip before it can be dragged.</summary>
         internal const float DragHoldSeconds = 0.5f;
@@ -477,7 +483,7 @@ namespace Hapbeat.DemoHub
         /// <summary>A demo tile is a one-step session: the per-demo settings (session and device options), no retry, finish = this Hub.</summary>
         internal void StartDemo(DemoSessionCatalogEntry entry) =>
             Launch(HubPlan.Single(entry.Descriptor, _demoSettings).BuildTicket(_catalog, Finish(), DemoSessionTicket.NewSessionId(), Settings.HapticsUi, Settings.HandStyle, Settings.RecenterUi,
-                Settings.TicketNarrationVolume, _demoSettings));
+                Settings.TicketNarrationVolume, _demoSettings, Settings.HapticsDelivery));
 
         private static DemoSessionComponent Finish() =>
             DemoSessionCatalog.TryGetOwnComponent(out var finish) ? finish : new DemoSessionComponent(HubIdentity.PackageName, HubIdentity.ActivityName);
@@ -635,6 +641,8 @@ namespace Hapbeat.DemoHub
             Footer(HapticsTestWidth, HubText.HapticsTest, 18, () => TryPlayHapticsTest(out _)).Interactable = HasHapticsTest;
             Footer(DoneWidth, HubText.Done, 20, () => Show(HubScreen.Top));
             BuildNarrationVolume(left, narrationY, size.x - 2f * Margin);
+            BuildHapticsDelivery(left + FooterButtonWidth + 2f * (FooterGap + MoveButtonWidth) + FooterGap + 12f, narrationY,
+                size.x * 0.5f - Margin);
             _panel.AddText(new Vector2(0, -size.y * 0.5f + Margin + StatusHeight * 0.5f), new Vector2(size.x - 2f * Margin, StatusHeight), _status, 15, Warning);
         }
 
@@ -656,6 +664,24 @@ namespace Hapbeat.DemoHub
             var note = volume == DemoSwitchSettings.DefaultNarrationVolume ? string.Empty : HubText.NarrationVolumeNote;
             _panel.AddText(new Vector2(left + width * 0.5f, y - BarHeight * 0.5f - 4f - StatusHeight * 0.5f), new Vector2(width, StatusHeight),
                 note, 15, Warning, TextAnchor.MiddleLeft);
+        }
+
+        /// <summary>
+        /// The haptics delivery toggle (ストリーム / 本体保存（FIRE）) right of the narration volume, and under it its fixed one-line note.
+        /// <paramref name="right"/> is the panel's inner right edge.
+        /// </summary>
+        private void BuildHapticsDelivery(float x, float y, float right)
+        {
+            var fire = Settings.HapticsDelivery == DemoHapticsDelivery.Fire;
+            _panel.AddButton(new Vector2(x + HapticsDeliveryWidth * 0.5f, y), new Vector2(HapticsDeliveryWidth, BarHeight),
+                fire ? HubText.HapticsDeliveryFire : HubText.HapticsDeliveryStream, 18, () =>
+                {
+                    Settings.HapticsDelivery = fire ? DemoHapticsDelivery.Stream : DemoHapticsDelivery.Fire;
+                    SettingsChanged();
+                }).Highlighted = fire;
+            var width = right - x;
+            _panel.AddText(new Vector2(x + width * 0.5f, y - BarHeight * 0.5f - 4f - StatusHeight * 0.5f), new Vector2(width, StatusHeight),
+                HubText.HapticsDeliveryNote, 15, Muted, TextAnchor.MiddleLeft);
         }
 
         private void SetNarrationVolume(int volume)
@@ -891,7 +917,8 @@ namespace Hapbeat.DemoHub
                 var i = index;
                 var columnLeft = left + (index / RowsPerColumn) * columnWidth;
                 var y = RowCentreY(GridTop, index % RowsPerColumn);
-                var name = _panel.AddButton(new Vector2(columnLeft + TileLabelWidth * 0.5f, y), new Vector2(TileLabelWidth, RowHeight), entry.DisplayName, 17, () => SelectDemo(i));
+                var label = entry.Descriptor.SupportsFireDelivery ? entry.DisplayName + HubText.FireCapable : entry.DisplayName;
+                var name = _panel.AddButton(new Vector2(columnLeft + TileLabelWidth * 0.5f, y), new Vector2(TileLabelWidth, RowHeight), label, 17, () => SelectDemo(i));
                 name.Text.alignment = TextAnchor.MiddleLeft;
                 name.Highlighted = index == _selectedDemo;
                 var visible = Settings.VisibleDemos.Contains(entry.Descriptor.DemoId);
@@ -1012,7 +1039,7 @@ namespace Hapbeat.DemoHub
         /// <summary>The top screen's preset start: the Hub-wide launch settings apply.</summary>
         public bool TryStartPreset(int number, Action<string> onFailed, out string error) =>
             TryLaunch(_presets[number - 1].BuildTicket(_catalog, Finish(), DemoSessionTicket.NewSessionId(), Settings.HapticsUi, Settings.HandStyle, Settings.RecenterUi,
-                Settings.TicketNarrationVolume, _demoSettings), onFailed, out error);
+                Settings.TicketNarrationVolume, _demoSettings, Settings.HapticsDelivery), onFailed, out error);
 
         // ------------------------------------------ Demo Switch Hub settings
 
@@ -1021,7 +1048,8 @@ namespace Hapbeat.DemoHub
             Settings.HandStyle, Settings.NarrationVolume, Settings.StaffWaiting,
             _deviceAddress == null ? DemoDeviceAddress.Unspecified : _deviceAddress.Player,
             _deviceAddress == null ? DemoDeviceAddress.Unspecified : _deviceAddress.Group,
-            _catalog.Select(e => new DemoSwitchHubDemo(e.Descriptor.DemoId, RemoteTitle(e), Settings.VisibleDemos.Contains(e.Descriptor.DemoId))).ToList());
+            _catalog.Select(e => new DemoSwitchHubDemo(e.Descriptor.DemoId, RemoteTitle(e), Settings.VisibleDemos.Contains(e.Descriptor.DemoId))).ToList(),
+            Settings.HapticsDelivery);
 
         /// <summary>
         /// HUB_SETTINGS `title`: the display name cut to 40 code points; the demo ID when that breaks the preset name rules
@@ -1040,13 +1068,14 @@ namespace Hapbeat.DemoHub
         }
 
         /// <summary>
-        /// HUB_SETTINGS_SET: the five values and the tiles of the installed demos (the choice of demos that are not installed
-        /// is kept), saved with the revision increased and applied at once: the Hub's own hands and 視線をリセット button, and the
-        /// shown screen (top or staff waiting).
+        /// HUB_SETTINGS_SET: the five values, the haptics delivery when sent (null keeps it) and the tiles of the installed demos
+        /// (the choice of demos that are not installed is kept), saved with the revision increased and applied at once: the Hub's
+        /// own hands and 視線をリセット button, and the shown screen (top or staff waiting).
         /// </summary>
         public bool TryStoreSettings(bool hapticsUi, bool recenterUi, DemoHandStyle handStyle, int narrationVolume, bool staffWaiting,
-            IReadOnlyList<string> visibleDemos, out string error)
+            DemoHapticsDelivery? hapticsDelivery, IReadOnlyList<string> visibleDemos, out string error)
         {
+            if (hapticsDelivery.HasValue) Settings.HapticsDelivery = hapticsDelivery.Value;
             Settings.HapticsUi = hapticsUi;
             Settings.RecenterUi = recenterUi;
             Settings.HandStyle = handStyle;
@@ -1186,8 +1215,8 @@ namespace Hapbeat.DemoHub
         }
 
         /// <summary>
-        /// Same steps as the completed ticket, new session ID, index 0, the current haptics UI, recenter UI, hand and narration settings
-        /// and per-demo `scope: device` values (also CONTROL `hub_replay`). A failure shows on the status line; <paramref name="onFailed"/>
+        /// Same steps as the completed ticket, new session ID, index 0, the current haptics UI, recenter UI, hand, narration and
+        /// haptics delivery settings and per-demo `scope: device` values (also CONTROL `hub_replay`). A failure shows on the status line; <paramref name="onFailed"/>
         /// as in <see cref="TryLaunch"/>.
         /// </summary>
         public bool TryReplay(Action<string> onFailed, out string error)
@@ -1199,7 +1228,8 @@ namespace Hapbeat.DemoHub
                 return false;
             }
             var ticket = WithDeviceSettings(finished.WithIndex(0, Settings.HapticsUi).WithSession(DemoSessionTicket.NewSessionId()).WithHandStyle(Settings.HandStyle)
-                .WithRecenterUi(Settings.RecenterUi).WithNarrationVolume(Settings.TicketNarrationVolume));
+                .WithRecenterUi(Settings.RecenterUi).WithNarrationVolume(Settings.TicketNarrationVolume)
+                .WithHapticsDelivery(HubPlan.TicketHapticsDelivery(Settings.HapticsDelivery, finished.Steps.Select(s => HubPlan.Find(_catalog, s.DemoId)?.Descriptor))));
             return TryLaunch(ticket, onFailed, out error);
         }
 
@@ -1217,7 +1247,7 @@ namespace Hapbeat.DemoHub
                 return new DemoSessionStep(step.DemoId, step.Title, step.PackageName, step.ActivityName, options, step.Retry);
             }).ToList();
             return new DemoSessionTicket(ticket.SessionId, ticket.Index, ticket.HapticsUi, steps, ticket.Finish, ticket.HandStyle, ticket.RecenterUi,
-                ticket.NarrationVolume);
+                ticket.NarrationVolume, ticket.HapticsDelivery);
         }
 
         private void OnDestroy()
