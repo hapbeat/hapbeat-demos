@@ -107,7 +107,7 @@ namespace
             &&IsJavaName(Out.Package)&&IsJavaName(Out.Activity);
     }
     bool Fail(FString& Error,const TCHAR* Why) {Error=Why;return false;}
-    bool IsHapticsDelivery(const FString& V) {return V==TEXT("stream")||V==TEXT("fire");}
+    bool IsHapticsDelivery(const FString& V) {return V.Equals(TEXT("stream"),ESearchCase::CaseSensitive)||V.Equals(TEXT("fire"),ESearchCase::CaseSensitive);}
 }
 
 bool HapbeatDemoSession::IsIdentifier(const FString& Value) {return IsToken(Value,63);}
@@ -185,7 +185,7 @@ bool FHapbeatDemoSessionTicket::Parse(const FString& Json,FHapbeatDemoSessionTic
     if(!GetBool(O,TEXT("haptics_ui"),T.bHapticsUi)) return Fail(Error,TEXT("ticket haptics_ui"));
     if(O->Values.Contains(TEXT("recenter_ui"))&&!GetBool(O,TEXT("recenter_ui"),T.bRecenterUi)) return Fail(Error,TEXT("ticket recenter_ui"));
     if(O->Values.Contains(TEXT("hand_style"))
-        &&(!GetString(O,TEXT("hand_style"),T.HandStyle)||(T.HandStyle!=TEXT("ghost")&&T.HandStyle!=TEXT("skin")))) return Fail(Error,TEXT("ticket hand_style"));
+        &&(!GetString(O,TEXT("hand_style"),T.HandStyle)||(!T.HandStyle.Equals(TEXT("ghost"),ESearchCase::CaseSensitive)&&!T.HandStyle.Equals(TEXT("skin"),ESearchCase::CaseSensitive)))) return Fail(Error,TEXT("ticket hand_style"));
     if(O->Values.Contains(TEXT("narration_volume"))) {
         double Volume=-1;
         if(!GetNumber(O,TEXT("narration_volume"),Volume)||Volume<0||Volume>100||FMath::FloorToDouble(Volume)!=Volume||FMath::Fmod(Volume,10.0)!=0)
