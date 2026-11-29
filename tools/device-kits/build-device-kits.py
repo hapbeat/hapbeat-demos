@@ -14,12 +14,26 @@ name (<prefix><clip>). The tool writes
       {"version": 1, "kit": ..., "clips": {"<AudioClip.name>": "<kit>.<basename>"}})
   <Unreal demo repo>/Content/Hapbeat/FireTable/HapbeatFireTable.json   (Unreal SDK UHapbeatDelivery, same
       format, keyed by the clip asset name; the SDK stages it with the build)
+Each event carries `parameters` {"clip_gain", "loop": false}. clip_gain is taken from the demo's own Kit
+manifests (every *manifest*.json under Assets / Content; `clip_gain`, or the older `intensity`) when their
+events using a WAV of the same name all agree on the value; otherwise it is 1.0. The run prints where each
+value came from. The device does not read clip_gain (the sender multiplies it); Studio shows it and uses it
+when an event is played from Studio.
 Files are written only when their content changes, so a second run with the same inputs changes nothing.
 Nothing is played back and nothing is sent to a device (install-device-kits.py does that).
+
+With --studio-dir <Studio work folder>, the built Kits are also copied to <work folder>/kits/<kit>/ in the
+shape of a Studio-made Kit: <kit>-manifest.json, install-clips/, and source/ (the demo's original WAV, named
+like the install clip, which Studio keeps as the authoring source). Studio lists every folder under kits/ that
+has a <folder>-manifest.json and writes kits-meta.json itself on its next scan, so kits-meta.json is not
+touched. A Kit folder that already exists with other content stops the copy (nothing is written); with
+--force it is moved to kits/_archive/<kit> (-2, -3, ... when taken, as Studio does) and replaced. A folder
+that already holds the same files is left as it is.
 
   python tools/device-kits/build-device-kits.py                 # all demos
   python tools/device-kits/build-device-kits.py --demo fps      # one demo
   python tools/device-kits/build-device-kits.py --check         # write nothing, list what would change
+  python tools/device-kits/build-device-kits.py --studio-dir <work folder>   # build, then copy to Studio
 
 Checks (the run fails on any of them): each clip found exactly once in clip_dirs; no other audio file with
 the same name and different content anywhere under the demo's Assets (the FIRE table is keyed by
@@ -33,6 +47,7 @@ import io
 import json
 import math
 import re
+import shutil
 import sys
 import uuid
 import wave
@@ -202,6 +217,49 @@ def is_unreal(repo):
     return any(repo.glob('*.uproject'))
 
 
+def demo_clip_gains(repo, unreal):
+    """{WAV stem: [(clip_gain, manifest path relative to repo, event id)]} from the demo's own Kit manifests.
+
+    Unity: every *manifest*.json under Assets; Unreal: under Content (the SDK plugin's sample Kits sit under
+    Plugins/ and are not read). Both buckets (`events`, `stream_events`) are read; `clip_gain` is preferred,
+    `intensity` is its name before DEC-103. An event with neither gives no value."""
+    gains = {}
+    for path in sorted((repo / ('Content' if unreal else 'Assets')).rglob('*.json')):
+        if 'manifest' not in path.name.lower() or not path.is_file():
+            continue
+        try:
+            manifest = json.loads(path.read_text(encoding='utf-8'))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise BuildError(f'{path}: not a readable manifest ({exc})') from exc
+        if not isinstance(manifest, dict):
+            continue
+        for bucket in ('events', 'stream_events'):
+            for event_id, event in (manifest.get(bucket) or {}).items():
+                if not isinstance(event, dict) or not isinstance(event.get('clip'), str):
+                    continue
+                params = event.get('parameters') or {}
+                value = params.get('clip_gain', params.get('intensity'))
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    continue
+                stem = Path(event['clip'].replace('\\', '/')).stem
+                gains.setdefault(stem, []).append((value, path.relative_to(repo).as_posix(), event_id))
+    return gains
+
+
+def clip_gain_for(name, gains):
+    """(clip_gain, a note saying where it came from) for the clip *name*."""
+    found = gains.get(name, [])
+    values = sorted({v for v, _, _ in found})
+    if not found:
+        return 1.0, f"{name}: clip_gain 1.0 (default; no event for {name}.wav in the demo's Kit manifests)"
+    if len(values) > 1:
+        where = ', '.join(f'{e} = {v}' for v, _, e in found)
+        return 1.0, f"{name}: clip_gain 1.0 (default; the demo's events for {name}.wav differ: {where})"
+    sources = '; '.join(sorted({p for _, p, _ in found}))
+    events = ', '.join(e for _, _, e in found)
+    return values[0], f'{name}: clip_gain {values[0]} from {sources} ({events})'
+
+
 def find_clip(demo, repo, clip_dirs, name):
     found = []
     for d in clip_dirs:
@@ -227,10 +285,12 @@ def build_demo(demo, repo, writer, schema):
     if unreal:
         for p in (repo / 'Content').rglob(prefix + '*.uasset'):
             assets.setdefault(p.stem, []).append(p)
+    gains = demo_clip_gains(repo, unreal)
     kit_dir = OUT_ROOT / kit
     clips_dir = kit_dir / 'install-clips'
 
-    events, install_clips, table, notes = {}, {}, {}, []
+    # studio_files: the Kit folder as --studio-dir copies it (relative path -> bytes).
+    events, install_clips, table, notes, studio_files = {}, {}, {}, [], {}
     seconds = 0.0
     estimate = 0
     for name in clips:
@@ -263,9 +323,14 @@ def build_demo(demo, repo, writer, schema):
         data, meta, frames, note = install_clip(source)
         if note:
             notes.append(f'{name}: {note}')
+        gain, gain_note = clip_gain_for(name, gains)
+        notes.append(gain_note)
         file_name = basename + '.wav'
         writer.write(clips_dir / file_name, data)
-        events[event_id] = {'clip': file_name, 'description': f'{name} (one-shot, played by FIRE)'}
+        events[event_id] = {'clip': file_name, 'description': f'{name} (one-shot, played by FIRE)',
+                            'parameters': {'clip_gain': gain, 'loop': False}}
+        studio_files[f'install-clips/{file_name}'] = data
+        studio_files[f'source/{file_name}'] = content
         install_clips[file_name] = meta
         table[key] = event_id
         seconds += frames / TARGET_RATE
@@ -289,6 +354,7 @@ def build_demo(demo, repo, writer, schema):
     }
     validate_manifest(manifest, kit_dir, schema, writer)
     writer.write(kit_dir / f'{kit}-manifest.json', json_text(manifest))
+    studio_files[f'{kit}-manifest.json'] = json_text(manifest).encode('utf-8')
 
     table_path = repo / (UNREAL_TABLE_PATH if unreal else TABLE_PATH)
     writer.write(table_path, json_text({'version': 1, 'kit': kit, 'clips': dict(sorted(table.items()))}))
@@ -302,7 +368,7 @@ def build_demo(demo, repo, writer, schema):
                                 '  assetBundleName: \n'
                                 '  assetBundleVariant: \n')
     return {'demo': demo, 'kit': kit, 'events': len(events), 'seconds': seconds, 'bytes': estimate,
-            'notes': notes}
+            'notes': notes, 'studio_files': studio_files}
 
 
 def validate_manifest(manifest, kit_dir, schema, writer):
@@ -317,6 +383,65 @@ def validate_manifest(manifest, kit_dir, schema, writer):
             raise BuildError(f'{event_id}: {event["clip"]} has no install_clips entry')
         if not writer.check and not (kit_dir / 'install-clips' / event['clip']).is_file():
             raise BuildError(f'{event_id}: install-clips/{event["clip"]} was not written')
+
+
+def studio_folder_matches(dest, files):
+    """True when the Kit folder *dest* holds exactly *files* (Studio's own files beside them are ignored)."""
+    on_disk = {f'{d}/{p.name}' for d in ('install-clips', 'source') if (dest / d).is_dir()
+               for p in (dest / d).iterdir()}
+    expected = {rel for rel in files if '/' in rel}
+    if on_disk != expected:
+        return False
+    return all((dest / rel).is_file() and (dest / rel).read_bytes() == data for rel, data in files.items())
+
+
+def archive_path(archive_root, kit):
+    """kits/_archive/<kit>, or <kit>-2, -3, ... when taken (Studio's archiveKitFolder naming)."""
+    path = archive_root / kit
+    suffix = 2
+    while path.exists():
+        path = archive_root / f'{kit}-{suffix}'
+        suffix += 1
+    return path
+
+
+def copy_to_studio(rows, studio_dir, force, check):
+    """Copy the built Kits to <studio_dir>/kits/<kit>/; returns the lines to print. Every folder is checked
+    before anything is written, so a refused folder leaves the work folder untouched."""
+    kits_root = studio_dir / 'kits'
+    if not kits_root.is_dir():
+        raise BuildError(f'{kits_root} is not a folder (is {studio_dir} the Studio work folder?)')
+    plan = []
+    for r in rows:
+        dest = kits_root / r['kit']
+        files = r['studio_files']
+        if not dest.exists():
+            plan.append((dest, files, None))
+        elif studio_folder_matches(dest, files):
+            plan.append((dest, None, None))
+        elif force:
+            plan.append((dest, files, archive_path(kits_root / '_archive', r['kit'])))
+        else:
+            raise BuildError(f'{dest} already exists with other content; nothing was copied '
+                             '(--force moves it to kits/_archive/ and replaces it)')
+    lines = []
+    for dest, files, archived in plan:
+        if files is None:
+            lines.append(f'studio: {dest} already holds this Kit (unchanged)')
+            continue
+        if not check:
+            if archived is not None:
+                archived.parent.mkdir(exist_ok=True)
+                shutil.move(str(dest), str(archived))
+            for rel, data in files.items():
+                path = dest / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+        line = f'studio: {"would copy" if check else "copied"} {len(files)} file(s) to {dest}'
+        if archived is not None:
+            line += f'; the folder there {"would move" if check else "moved"} to {archived}'
+        lines.append(line)
+    return lines
 
 
 def kits_on_disk():
@@ -354,7 +479,13 @@ def main():
     parser.add_argument('--demo', choices=sorted(DEMOS), help='build one demo (default: all)')
     parser.add_argument('--check', action='store_true', help='write nothing; list the files that would change')
     parser.add_argument('--schema', type=Path, default=DEFAULT_SCHEMA, help='contracts kit-manifest.schema.json')
+    parser.add_argument('--studio-dir', type=Path,
+                        help='Studio work folder; also copy the built Kits to its kits/ (see the module docstring)')
+    parser.add_argument('--force', action='store_true',
+                        help='with --studio-dir: move a differing Kit folder to kits/_archive/ and replace it')
     args = parser.parse_args()
+    if args.force and args.studio_dir is None:
+        parser.error('--force is only used with --studio-dir')
 
     schema = load_schema(args.schema)
     writer = Writer(args.check)
@@ -394,6 +525,13 @@ def main():
     if size > CAPACITY_BYTES:
         print('error: the Kits do not fit in 4 MB', file=sys.stderr)
         return 1
+    if args.studio_dir is not None:
+        try:
+            for line in copy_to_studio(rows, args.studio_dir, args.force, args.check):
+                print(line)
+        except BuildError as exc:
+            print(f'error: {exc}', file=sys.stderr)
+            return 1
     return 0
 
 
