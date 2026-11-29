@@ -777,6 +777,38 @@ void FHapbeatDemoSessionSpec::Define()
             TestTrue(TEXT("A"),FHapbeatPauseSettings::ParseGesture(TEXT("SystemMenu"),G));
             TestTrue(TEXT("A parsed"),G==EHapbeatPauseGesture::SystemMenu);
         });
+        It(TEXT("without the hand gesture only the menu button fires"),[this,Hand]()
+        {
+            FHapbeatPauseDetector D;D.bHandGesture=false;
+            FHapbeatPauseInput Flag=Hand(.5f,true);Flag.bHandMenu=true;
+            for(int32 I=0;I<40;++I) TestFalse(TEXT("the menu flag and the held pinch do nothing"),D.Update(Flag,.125f));
+            FHapbeatPauseInput Button=Flag;Button.bMenuButton=true;
+            TestTrue(TEXT("the controller button still works"),D.Update(Button,.125f));
+            FHapbeatPauseDetector B;B.Gesture=EHapbeatPauseGesture::PalmPinchHold;B.HoldSeconds=FHapbeatPauseSettings::PalmPinchHoldSeconds;B.bHandGesture=false;
+            for(int32 I=0;I<40;++I) TestFalse(TEXT("B: the held pinch does nothing"),B.Update(Hand(.5f,true),.125f));
+        });
+        It(TEXT("parses hapbeat-demo-input.json and keeps the gesture on otherwise"),[this]()
+        {
+            FHapbeatDemoInput Input;FString Error;
+            TestTrue(TEXT("default on"),Input.bPauseGesture);
+            TestTrue(TEXT("false"),FHapbeatDemoInput::Parse(TEXT("{\"version\":1,\"pause_gesture\":false}\n"),Input,Error));
+            TestFalse(TEXT("false parsed"),Input.bPauseGesture);
+            TestTrue(TEXT("true, any order"),FHapbeatDemoInput::Parse(TEXT(R"({"pause_gesture":true,"version":1})"),Input,Error));
+            TestTrue(TEXT("true parsed"),Input.bPauseGesture);
+            const TCHAR* Bad[]={
+                TEXT(""),TEXT("not json"),TEXT("[1,2]"),TEXT(R"({"version":1})"),TEXT(R"({"pause_gesture":false})"),
+                TEXT(R"({"version":2,"pause_gesture":false})"),TEXT(R"({"version":"1","pause_gesture":false})"),
+                TEXT(R"({"version":1,"pause_gesture":0})"),TEXT(R"({"version":1,"pause_gesture":"false"})"),TEXT(R"({"version":1,"pause_gesture":null})"),
+                TEXT(R"({"version":1,"pause_gesture":false,"extra":1})")};
+            for(const TCHAR* Json:Bad) {
+                FHapbeatDemoInput Kept;
+                TestFalse(FString::Printf(TEXT("rejects %s"),Json),FHapbeatDemoInput::Parse(Json,Kept,Error));
+                TestTrue(FString::Printf(TEXT("gesture kept on by %s"),Json),Kept.bPauseGesture);
+            }
+            const FString Padded=FString(TEXT(R"({"version":1,"pause_gesture":false)"))+FString::ChrN(1024,' ')+TEXT("}");
+            FHapbeatDemoInput Kept;
+            TestFalse(TEXT("over 1024 bytes"),FHapbeatDemoInput::Parse(Padded,Kept,Error));
+        });
         It(TEXT("pause panel: resume / restart, and Hub only when installed"),[this]()
         {
             UWorld* World=UWorld::CreateWorld(EWorldType::EditorPreview,false);

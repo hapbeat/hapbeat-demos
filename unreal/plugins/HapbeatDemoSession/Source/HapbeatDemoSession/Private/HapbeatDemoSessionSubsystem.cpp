@@ -54,6 +54,7 @@ void UHapbeatDemoSessionSubsystem::Initialize(FSubsystemCollectionBase& Collecti
     PauseSettings=FHapbeatPauseSettings::Load();
     PauseDetector.Gesture=PauseSettings.Gesture;
     PauseDetector.HoldSeconds=PauseSettings.HoldSeconds;
+    if(PauseSettings.bEnabled) PauseDetector.bHandGesture=LoadDemoInput().bPauseGesture;
     bHubInstalled=HapbeatDemoSessionPlatform::IsInstalled(HubComponent().Package);
     if(PauseSettings.bEnabled) UE_LOG(LogHapbeatDemoSession,Display,TEXT("DEMO_SESSION_PAUSE enabled gesture=%s hold=%.2f hub=%d"),
         PauseSettings.Gesture==EHapbeatPauseGesture::SystemMenu?TEXT("SystemMenu"):TEXT("PalmPinchHold"),PauseSettings.HoldSeconds,bHubInstalled);
@@ -149,6 +150,20 @@ void UHapbeatDemoSessionSubsystem::ApplyDeviceAddress()
     Hapbeat->SetAddressOverride(FHapbeatDeviceAddress::ResolveAxis(Address.Player,Hapbeat->GetOverridePlayer()),
         FHapbeatDeviceAddress::ResolveAxis(Address.Group,Hapbeat->GetOverrideGroup()),false);
     UE_LOG(LogHapbeatDemoSession,Display,TEXT("HAPBEAT_DEVICE_ADDRESS player=%d group=%d source=%s"),Hapbeat->GetOverridePlayer(),Hapbeat->GetOverrideGroup(),*Source);
+}
+
+FHapbeatDemoInput UHapbeatDemoSessionSubsystem::LoadDemoInput()
+{
+    FHapbeatDemoInput Input;
+    FString Json,Source,Error;
+    if(!HapbeatDemoSessionPlatform::ReadDemoInput(Json,Source)) Source=TEXT("(none)");
+    else if(!FHapbeatDemoInput::Parse(Json,Input,Error)) {
+        // Rejected: the hand gesture stays on, as without a file.
+        UE_LOG(LogHapbeatDemoSession,Warning,TEXT("HAPBEAT_DEMO_INPUT_REJECTED %s source=%s"),*Error,*Source);
+        Source=TEXT("(none)");
+    }
+    UE_LOG(LogHapbeatDemoSession,Display,TEXT("HAPBEAT_DEMO_INPUT pause_gesture=%s source=%s"),Input.bPauseGesture?TEXT("true"):TEXT("false"),*Source);
+    return Input;
 }
 
 void UHapbeatDemoSessionSubsystem::Deinitialize()

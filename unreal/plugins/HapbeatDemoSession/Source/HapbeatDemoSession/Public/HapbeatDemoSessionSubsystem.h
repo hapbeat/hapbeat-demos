@@ -63,6 +63,8 @@ enum class EHapbeatControlRoute : uint8
  * 最初からやり直す / 次へ (or デモを終了; session only) / Hub に戻る, with or without a session. The demo stops its
  * game, navigation voice and haptics on OnPauseChanged. While the pause is open the posed hand meshes
  * (UPoseableMeshComponent) of the player's pawn and of actors attached to it tick even when the world is paused.
+ * The per-device hapbeat-demo-input.json (FHapbeatDemoInput, read once at start) can turn the hand gesture off;
+ * the menu button, the panel's 再開 and CONTROL menu_open / menu_close still work.
  *
  * Starting the next runtime (or the Hub) ends this demo only once it has gone to the background
  * (FHapbeatLaunchHandoff); a system recenter (FCoreDelegates::VRHeadsetRecenter) puts open panels back in front
@@ -234,6 +236,8 @@ private:
     void Load(const FString& DescriptorJson,bool bDescriptorRead,const FString& TicketJson,bool bTicketPresent);
     /** hapbeat-device.json -> UHapbeatSubsystem::SetAddressOverride(persist: false). Nothing without a file. */
     void ApplyDeviceAddress();
+    /** hapbeat-demo-input.json (logged as HAPBEAT_DEMO_INPUT); the defaults without a file or when it is rejected. */
+    static FHapbeatDemoInput LoadDemoInput();
     /** HapticsDelivery -> UHapbeatDelivery::SetDeliveryMode (when the SDK has it). Nothing while unset. */
     void ApplyHapticsDelivery();
     bool IsControlAllowed(const FString& Action) const;

@@ -1,6 +1,7 @@
 #include "HapbeatDemoSessionPlatform.h"
 #include "HapbeatDemoSessionTicket.h"
 #include "HapbeatDemoSessionDeviceAddress.h"
+#include "HapbeatDemoSessionPause.h"
 #include "HapbeatDemoSessionLog.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
@@ -75,6 +76,24 @@ bool HapbeatDemoSessionPlatform::ReadDeviceAddress(FString& Out,FString& Source)
     if(!FPaths::FileExists(Source)) return false;
     // An oversized or unreadable file stays present with no content, so the caller rejects it with a warning.
     if(!LoadSmallFile(Source,Out,FHapbeatDeviceAddress::MaxJsonBytes)) Out.Empty();
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool HapbeatDemoSessionPlatform::ReadDemoInput(FString& Out,FString& Source)
+{
+#if PLATFORM_ANDROID
+    if(!CallString("AndroidThunkJava_HapbeatSession_ReadDemoInput",Out)) return false;
+    if(!CallString("AndroidThunkJava_HapbeatSession_DemoInputPath",Source)) Source=TEXT("hapbeat-demo-input.json");
+    return true;
+#elif !UE_BUILD_SHIPPING
+    // Desktop verification only: the file the Android remote writes to a Quest.
+    if(!FParse::Value(FCommandLine::Get(),TEXT("HapbeatDemoInputFile="),Source)) return false;
+    if(!FPaths::FileExists(Source)) return false;
+    // An oversized or unreadable file stays present with no content, so the caller rejects it with a warning.
+    if(!LoadSmallFile(Source,Out,FHapbeatDemoInput::MaxJsonBytes)) Out.Empty();
     return true;
 #else
     return false;

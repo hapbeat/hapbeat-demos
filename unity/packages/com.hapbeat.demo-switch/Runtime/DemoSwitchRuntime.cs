@@ -65,7 +65,9 @@ namespace Hapbeat.DemoSwitch
             if (settings.PauseMenu && settings.CurrentDemoId != DemoSwitchSettings.HubDemoId)
             {
                 DemoPause.Configure(settings.TryResolveTarget(DemoSwitchSettings.HubDemoId, out var hub) ? hub.PackageName : null);
-                gameObject.AddComponent<DemoPauseInput>().Gesture = settings.PauseGesture;
+                var input = gameObject.AddComponent<DemoPauseInput>();
+                input.Gesture = settings.PauseGesture;
+                input.HandGesture = DemoInputFile.LoadForThisDevice().PauseGesture;
             }
         }
 

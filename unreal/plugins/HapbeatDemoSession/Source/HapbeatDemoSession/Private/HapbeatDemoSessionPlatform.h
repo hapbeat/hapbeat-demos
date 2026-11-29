@@ -19,6 +19,11 @@ namespace HapbeatDemoSessionPlatform
      * present; OutSource is its path for the log.
      */
     bool ReadDeviceAddress(FString& OutJson,FString& OutSource);
+    /**
+     * Android: getExternalFilesDir(null)/hapbeat-demo-input.json, like ReadDeviceAddress. Non-Shipping elsewhere:
+     * -HapbeatDemoInputFile=<path>. True when a file was present; OutSource is its path for the log.
+     */
+    bool ReadDemoInput(FString& OutJson,FString& OutSource);
     /** Whether another runtime can be started from here (Android only). */
     bool CanLaunch();
     /** Starts Target (explicit Intent, NEW_TASK | CLEAR_TASK); an empty TicketJson starts it without a ticket. */

@@ -258,7 +258,8 @@ namespace Hapbeat.DemoSwitch
     /// The one place that decides "open/close the pause menu" each frame: the left controller's menu
     /// button, plus either Quest's left-hand system menu gesture (<see cref="MetaAimHand"/> aim flag
     /// <see cref="MetaAimFlags.MenuPressed"/>; needs the OpenXR feature Meta Hand Tracking Aim) or the
-    /// palm-pinch hold, per <see cref="DemoPauseGesture"/>.
+    /// palm-pinch hold, per <see cref="DemoPauseGesture"/>. With <see cref="HandGesture"/> off (the device's
+    /// <see cref="DemoInputFile"/>) only the menu button: the panel's buttons and CONTROL still close it.
     /// </summary>
     internal sealed class DemoPauseInput : MonoBehaviour
     {
@@ -267,6 +268,9 @@ namespace Hapbeat.DemoSwitch
         private bool _systemMenuWas;
 
         public DemoPauseGesture Gesture { get; set; }
+
+        /// <summary>False: the hand gesture is not read (<see cref="DemoInputFile.PauseGesture"/>).</summary>
+        public bool HandGesture { get; set; } = true;
 
         private void Update()
         {
@@ -278,13 +282,16 @@ namespace Hapbeat.DemoSwitch
             var controller = ControllerMenuHeld();
             var fired = controller && !_controllerMenuWas;
             _controllerMenuWas = controller;
-            if (Gesture == DemoPauseGesture.SystemMenu)
+            if (HandGesture)
             {
-                var system = SystemMenuHeld();
-                fired |= system && !_systemMenuWas;
-                _systemMenuWas = system;
+                if (Gesture == DemoPauseGesture.SystemMenu)
+                {
+                    var system = SystemMenuHeld();
+                    fired |= system && !_systemMenuWas;
+                    _systemMenuWas = system;
+                }
+                else fired |= SamplePalmPinch(deltaTime);
             }
-            else fired |= SamplePalmPinch(deltaTime);
             // Never toggle while leaving. Over the completion panel it opens too (DemoPause hides that panel meanwhile).
             return fired && !DemoAppHandoff.IsPending;
         }

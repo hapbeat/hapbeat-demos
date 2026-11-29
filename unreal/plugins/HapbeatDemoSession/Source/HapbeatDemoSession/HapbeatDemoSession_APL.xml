@@ -82,7 +82,25 @@
     /** hapbeat-device.json as UTF-8, or null when it is absent, unreadable or larger than 1024 bytes. */
     public String AndroidThunkJava_HapbeatSession_ReadDeviceAddress()
     {
-        String path = AndroidThunkJava_HapbeatSession_DeviceAddressPath();
+        return HapbeatSession_ReadSmallFile(AndroidThunkJava_HapbeatSession_DeviceAddressPath(), "HAPBEAT_DEVICE_ADDRESS_REJECTED");
+    }
+
+    /** getExternalFilesDir(null)/hapbeat-demo-input.json (the per-device input settings), or null without that directory. */
+    public String AndroidThunkJava_HapbeatSession_DemoInputPath()
+    {
+        java.io.File dir = getExternalFilesDir(null);
+        return dir == null ? null : new java.io.File(dir, "hapbeat-demo-input.json").getAbsolutePath();
+    }
+
+    /** hapbeat-demo-input.json as UTF-8, or null when it is absent, unreadable or larger than 1024 bytes. */
+    public String AndroidThunkJava_HapbeatSession_ReadDemoInput()
+    {
+        return HapbeatSession_ReadSmallFile(AndroidThunkJava_HapbeatSession_DemoInputPath(), "HAPBEAT_DEMO_INPUT_REJECTED");
+    }
+
+    /** A per-device file as UTF-8, or null when it is absent, unreadable or larger than 1024 bytes (logged with rejectTag). */
+    private String HapbeatSession_ReadSmallFile(String path, String rejectTag)
+    {
         if (path == null)
         {
             return null;
@@ -102,7 +120,7 @@
                 output.write(buffer, 0, count);
                 if (output.size() > 1024)
                 {
-                    Log.warn("HAPBEAT_DEVICE_ADDRESS_REJECTED larger than 1024 bytes source=" + path);
+                    Log.warn(rejectTag + " larger than 1024 bytes source=" + path);
                     return null;
                 }
             }
@@ -110,7 +128,7 @@
         }
         catch (Exception e)
         {
-            Log.warn("HAPBEAT_DEVICE_ADDRESS_REJECTED unreadable source=" + path + ": " + e);
+            Log.warn(rejectTag + " unreadable source=" + path + ": " + e);
             return null;
         }
     }

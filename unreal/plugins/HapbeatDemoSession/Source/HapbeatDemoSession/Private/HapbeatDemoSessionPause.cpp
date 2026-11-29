@@ -2,12 +2,32 @@
 #include "HapbeatDemoSessionLog.h"
 #include "HeadMountedDisplayTypes.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 
+// Names are unique within the module: unity builds merge this file with the other parsers.
 namespace
 {
     // T-Rex development pause (TrexXRInteraction ProcessDebugPause): palm within 60 deg of the eye direction,
     // pinch closes at 1.5 cm and stays closed up to 3 cm (until the shape is let go, also after it has fired).
     constexpr float FacingDot=.5f, PinchStart=1.5f, PinchKeep=3.f;
+    bool RejectDemoInput(FString& Error,const TCHAR* What) {Error=What;return false;}
+}
+
+bool FHapbeatDemoInput::Parse(const FString& Json,FHapbeatDemoInput& Out,FString& Error)
+{
+    if(FTCHARToUTF8(*Json).Length()>MaxJsonBytes) return RejectDemoInput(Error,TEXT("larger than 1024 bytes"));
+    TSharedPtr<FJsonObject> O;
+    if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json),O)||!O.IsValid()) return RejectDemoInput(Error,TEXT("not a JSON object"));
+    for(const auto& Pair:O->Values)
+        if(Pair.Key!=TEXT("version")&&Pair.Key!=TEXT("pause_gesture")) return RejectDemoInput(Error,TEXT("unknown field"));
+    const TSharedPtr<FJsonValue>* Version=O->Values.Find(TEXT("version"));
+    if(!Version||!Version->IsValid()||(*Version)->Type!=EJson::Number||(*Version)->AsNumber()!=1) return RejectDemoInput(Error,TEXT("version"));
+    const TSharedPtr<FJsonValue>* Gesture=O->Values.Find(TEXT("pause_gesture"));
+    if(!Gesture||!Gesture->IsValid()||(*Gesture)->Type!=EJson::Boolean) return RejectDemoInput(Error,TEXT("pause_gesture"));
+    Out.bPauseGesture=(*Gesture)->AsBool();
+    return true;
 }
 
 bool FHapbeatPauseSettings::ParseGesture(const FString& Text,EHapbeatPauseGesture& Out)
@@ -56,6 +76,7 @@ bool FHapbeatPauseDetector::Update(const FHapbeatPauseInput& In,float Dt)
 {
     const bool bPressed=In.bMenuButton&&!bMenuDown;
     bMenuDown=In.bMenuButton;
+    if(!bHandGesture) return bPressed;
     const bool bHandMenu=Gesture==EHapbeatPauseGesture::SystemMenu&&In.bHandMenu;
     const bool bHandPressed=bHandMenu&&!bHandMenuDown;
     bHandMenuDown=bHandMenu;
