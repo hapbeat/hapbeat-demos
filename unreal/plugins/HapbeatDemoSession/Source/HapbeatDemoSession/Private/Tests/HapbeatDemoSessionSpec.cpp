@@ -253,8 +253,8 @@ void FHapbeatDemoSessionSpec::Define()
         });
         It(TEXT("keeps and applies haptics_delivery only for a descriptor with fire"),[this]()
         {
-            const auto Resolve=[](bool bFire,bool bSession,const TCHAR* Ticket,TOptional<FString> Stored,bool& bStore)
-                {return UHapbeatDemoSessionSubsystem::ResolveHapticsDelivery(bFire,bSession,Ticket,Stored,bStore);};
+            const auto Resolve=[](bool bFire,bool bSession,const TCHAR* TicketValue,TOptional<FString> Stored,bool& bStore)
+                {return UHapbeatDemoSessionSubsystem::ResolveHapticsDelivery(bFire,bSession,TicketValue,Stored,bStore);};
             bool bStore=true;
             TestFalse(TEXT("no fire in the descriptor: nothing applied"),Resolve(false,true,TEXT("fire"),FString(TEXT("fire")),bStore).IsSet());
             TestFalse(TEXT("... nor kept"),bStore);
