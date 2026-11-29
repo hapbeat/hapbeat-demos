@@ -191,17 +191,22 @@ namespace Hapbeat.DemoHub
         }
 
         /// <summary>
-        /// The ticket's `haptics_delivery` (contracts demo-session.md 触覚の送り方): fire only when the Hub's setting is fire and the
-        /// descriptor of every step (null: not installed) declares fire, because the ticket reaches every step and a runtime that
-        /// does not know the field rejects the whole ticket. Otherwise stream (not written), with a warning when fire was set.
+        /// The ticket's `haptics_delivery` (contracts demo-session.md 触覚の送り方): fire only when the Hub's setting is fire, the
+        /// descriptor of every step (null: not installed) has the `haptics_delivery` key (it accepts the field; the ticket reaches
+        /// every step and a runtime without the key rejects the whole ticket) and at least one step declares fire. Otherwise stream
+        /// (not written), with a warning when a demo without the key kept fire out.
         /// </summary>
         public static DemoHapticsDelivery TicketHapticsDelivery(DemoHapticsDelivery setting, IEnumerable<DemoSessionDescriptor> descriptors)
         {
             if (setting != DemoHapticsDelivery.Fire) return DemoHapticsDelivery.Stream;
-            var streamOnly = descriptors.Where(d => d == null || !d.SupportsFireDelivery).Select(d => d?.DemoId ?? "?").ToList();
-            if (streamOnly.Count == 0) return DemoHapticsDelivery.Fire;
-            Debug.LogWarning("[Demo Hub] haptics_delivery fire: the session streams, because these demos do not declare fire: " + string.Join(", ", streamOnly));
-            return DemoHapticsDelivery.Stream;
+            var list = descriptors.ToList();
+            var rejecting = list.Where(d => d == null || !d.AcceptsHapticsDelivery).Select(d => d?.DemoId ?? "?").ToList();
+            if (rejecting.Count > 0)
+            {
+                Debug.LogWarning("[Demo Hub] haptics_delivery fire: the session streams, because these demos have no haptics_delivery: " + string.Join(", ", rejecting));
+                return DemoHapticsDelivery.Stream;
+            }
+            return list.Any(d => d.SupportsFireDelivery) ? DemoHapticsDelivery.Fire : DemoHapticsDelivery.Stream;
         }
 
         /// <summary>

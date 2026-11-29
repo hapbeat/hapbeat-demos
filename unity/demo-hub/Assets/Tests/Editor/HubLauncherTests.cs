@@ -34,10 +34,20 @@ namespace Hapbeat.DemoHub.Tests
         // hapbeat-contracts fixtures/sample-demo-session.json descriptor_fire.
         const string FireDescriptor = @"{""version"":1,""demo_id"":""fps"",""title"":{""ja"":""FPS"",""en"":""FPS""},""minutes"":3,""supports"":{""haptics_toggle"":true},""haptics_delivery"":[""stream"",""fire""],""options"":[]}";
 
-        List<DemoSessionCatalogEntry> CatalogWithFire(out DemoSessionDescriptor fps)
+        // An Unreal demo whose plugin accepts the field but always streams (fixture descriptor_stream_only, another ID).
+        const string StreamOnlyDescriptor = @"{""version"":1,""demo_id"":""safety-mill"",""title"":{""ja"":""Safety Mill""},""supports"":{""haptics_toggle"":true},""haptics_delivery"":[""stream""],""options"":[]}";
+
+        List<DemoSessionCatalogEntry> CatalogWithFire(out DemoSessionDescriptor fps) => CatalogWithFire(out fps, out _);
+
+        List<DemoSessionCatalogEntry> CatalogWithFire(out DemoSessionDescriptor fps, out DemoSessionDescriptor streamOnly)
         {
             Assert.That(DemoSessionDescriptor.TryParse(FireDescriptor, out fps, out var error), Is.True, error);
-            return new List<DemoSessionCatalogEntry>(_catalog) { new DemoSessionCatalogEntry(fps, "jp.hapbeat.fps", "com.unity3d.player.UnityPlayerGameActivity", "FPS") };
+            Assert.That(DemoSessionDescriptor.TryParse(StreamOnlyDescriptor, out streamOnly, out error), Is.True, error);
+            return new List<DemoSessionCatalogEntry>(_catalog)
+            {
+                new DemoSessionCatalogEntry(fps, "jp.hapbeat.fps", "com.unity3d.player.UnityPlayerGameActivity", "FPS"),
+                new DemoSessionCatalogEntry(streamOnly, "com.hapbeat.safetymill", "com.epicgames.unreal.GameActivity", "Safety Mill"),
+            };
         }
 
         [Test]
@@ -58,7 +68,7 @@ namespace Hapbeat.DemoHub.Tests
         [Test]
         public void FireIsWrittenOnlyWhenEveryStepDeclaresIt()
         {
-            var catalog = CatalogWithFire(out var fps);
+            var catalog = CatalogWithFire(out var fps, out var streamOnly);
             var finish = new DemoSessionComponent("jp.hapbeat.demohub", "com.unity3d.player.UnityPlayerGameActivity");
             DemoSessionTicket Build(HubPlan plan, DemoHapticsDelivery delivery) => plan.BuildTicket(catalog, finish, DemoSessionTicket.NewSessionId(), false,
                 DemoHandStyle.Ghost, false, null, new HubDemoSettings(), delivery);
@@ -72,10 +82,18 @@ namespace Hapbeat.DemoHub.Tests
             var mixed = new HubPlan();
             mixed.Add(fps);
             mixed.Add(_trex);
-            LogAssert.Expect(LogType.Warning, new Regex("do not declare fire: trex-encounter"));
+            LogAssert.Expect(LogType.Warning, new Regex("have no haptics_delivery: trex-encounter"));
             var ticket = Build(mixed, DemoHapticsDelivery.Fire);
             Assert.That(ticket.HapticsDelivery, Is.EqualTo(DemoHapticsDelivery.Stream));
             Assert.That(ticket.ToJson(), Does.Not.Contain("haptics_delivery"));
+
+            // An Unreal demo with the key (["stream"]) accepts the field: a mixed plan with a fire demo carries fire.
+            var accepted = new HubPlan();
+            accepted.Add(streamOnly);
+            accepted.Add(fps);
+            Assert.That(Build(accepted, DemoHapticsDelivery.Fire).HapticsDelivery, Is.EqualTo(DemoHapticsDelivery.Fire));
+            // Only stream-only demos: nothing uses fire, so it is not written.
+            Assert.That(Build(HubPlan.Single(streamOnly, new HubDemoSettings()), DemoHapticsDelivery.Fire).ToJson(), Does.Not.Contain("haptics_delivery"));
             Assert.That(DemoSessionTicket.TryParse(Build(single, DemoHapticsDelivery.Fire).ToJson(), out var parsed, out var error), Is.True, error);
             Assert.That(parsed.HapticsDelivery, Is.EqualTo(DemoHapticsDelivery.Fire));
 
