@@ -50,7 +50,7 @@ fun PlatformExtraScreen(vm: RemoteViewModel, onBack: () -> Unit) = InstallScreen
 @Composable
 fun PlatformQrImportButton(vm: RemoteViewModel, modifier: Modifier) {
     var open by remember { mutableStateOf(false) }
-    TextButton(onClick = { open = true }, modifier = modifier) { Text("リンクから Hub に取り込み") }
+    ActionButton("リンクから取り込み", enabled = true, modifier = modifier) { open = true }
     if (open) {
         var text by remember { mutableStateOf("") }
         AlertDialog(

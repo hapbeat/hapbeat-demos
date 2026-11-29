@@ -129,10 +129,18 @@ class SettingsStore(
         get() = prefs.getBoolean(KEY_PAUSE_BOUNDARY_ON_CONNECT, true)
         set(value) { prefs.write { putBoolean(KEY_PAUSE_BOUNDARY_ON_CONNECT, value) } }
 
-    /** Presets imported from a QR / link and not written to a Hub yet ([UnwrittenPresets] JSON; "" = none). */
-    var unwrittenPresets: String
-        get() = prefs.getString(KEY_UNWRITTEN_PRESETS) ?: ""
-        set(value) { prefs.write { putString(KEY_UNWRITTEN_PRESETS, value) } }
+    /**
+     * The QR import slot ([QrImport] JSON; "" = none). Writing it also drops the key of the unwritten presets of 0.1.0-d12
+     * and before (imports then went to a Hub slot), which nothing reads any more.
+     */
+    var qrImport: String
+        get() = prefs.getString(KEY_QR_IMPORT) ?: ""
+        set(value) { prefs.write { putString(KEY_QR_IMPORT, value); remove(KEY_UNWRITTEN_PRESETS_D12) } }
+
+    /** 本数 of the QR import's start ([QrImport.PLAY_COUNTS]: 3, 4 or [QrImport.ALL]); 4 by default. */
+    var qrPlayCount: Int
+        get() = prefs.getInt(KEY_QR_PLAY_COUNT, QrImport.DEFAULT_PLAY_COUNT).takeIf(QrImport::isPlayCount) ?: QrImport.DEFAULT_PLAY_COUNT
+        set(value) { prefs.write { putInt(KEY_QR_PLAY_COUNT, value) } }
 
     /** The phone's copy of each Quest's per-demo settings with unwritten changes ([DemoSettingsStore] JSON; "" = none). */
     var demoSettings: String
@@ -154,7 +162,9 @@ class SettingsStore(
         const val KEY_MIRROR_ENABLED = "mirror_enabled"
         const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
         const val KEY_SHOW_EDITORS = "show_editors"
-        const val KEY_UNWRITTEN_PRESETS = "unwritten_presets"
+        const val KEY_UNWRITTEN_PRESETS_D12 = "unwritten_presets"
+        const val KEY_QR_IMPORT = "qr_import"
+        const val KEY_QR_PLAY_COUNT = "qr_play_count"
         const val KEY_DEMO_SETTINGS = "demo_settings"
         const val KEY_PAUSE_BOUNDARY_ON_CONNECT = "pause_boundary_on_connect"
     }

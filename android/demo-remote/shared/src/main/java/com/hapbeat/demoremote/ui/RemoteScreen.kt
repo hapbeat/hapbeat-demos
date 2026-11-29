@@ -135,6 +135,8 @@ private fun ActionsAndLog(
     // install screen) keeps a full-width row here (nothing on a phone).
     PlatformMainActionSlot(vm, onOpenPlatformExtra, Modifier.fillMaxWidth())
     NoticeArea(vm)
+    // The visitor's playlist: one large button right above the tabs (the header keeps its height).
+    PlatformQrImportButton(vm, Modifier.fillMaxWidth())
     TabRow(selectedTabIndex = tab) {
         listOf("起動", "状態", "操作", "デモ").forEachIndexed { i, title ->
             Tab(selected = tab == i, onClick = { onTab(i) }, text = { Text(title) })
@@ -623,7 +625,6 @@ private fun SessionTab(vm: RemoteViewModel, onEditPreset: (Int) -> Unit, onOpenH
     slots.forEachIndexed { i, slot ->
         HubPresetRow(i + 1, slot, hubDemos, stale = block != null, canWrite = block == null, onEdit = { onEditPreset(i + 1) }, onStart = { confirmStart = i + 1 })
     }
-    PlatformQrImportButton(vm, Modifier.fillMaxWidth())
     // Started by the Hub from what it stores: show that content once more before starting.
     confirmStart?.let { number ->
         val slot = slots.getOrNull(number - 1)
@@ -645,78 +646,38 @@ private fun SessionTab(vm: RemoteViewModel, onEditPreset: (Int) -> Unit, onOpenH
     }
     // One demo alone starts from the デモ tab (its settings screen's 「起動」).
     // At the end of the tab: rows added or removed here never move anything above.
-    UnwrittenPresetSection(vm, block, hubDemos)
+    QrImportSection(vm, hubDemos)
 }
 
 /**
- * Presets imported from a QR / link and kept on the phone (the Hub was not in front): 確認 (content and slot), 削除 and
- * Hub へ書き込み (PRESET_SET, only while the Hub is in front). The heading and the status line are always there.
+ * 「QR の取り込み」: the phone's one slot with the last QR / link taken in (replaced by each import; Hub presets 1..3 are
+ * never written from a QR). The same content as the confirmation, with 開始 again and 削除. The heading and the empty line
+ * are always there.
  */
 @Composable
-private fun UnwrittenPresetSection(vm: RemoteViewModel, block: String?, hubDemos: List<HubDemo>?) {
-    Text("未書き込みのプリセット（${vm.unwrittenPresets.size} 件）", style = MaterialTheme.typography.titleSmall)
-    Text(
-        vm.unwrittenStatus.first.ifEmpty {
-            if (vm.unwrittenPresets.isEmpty()) "QR から取り込んで Hub に書けなかったものが、ここに残ります"
-            else block?.let { "Hub に書き込めません: $it" } ?: " "
-        },
-        style = MaterialTheme.typography.bodySmall,
-        color = if (vm.unwrittenStatus.second) StatusRed else MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
-    var shown by remember { mutableStateOf<Long?>(null) }
-    var deleting by remember { mutableStateOf<Long?>(null) }
-    vm.unwrittenPresets.forEach { item ->
-        Row(
-            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(start = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-                Text(item.preset.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("→ プリセット ${item.slot}・${stepsSummary(item.preset.steps, hubDemos)}", style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            TextButton(onClick = { shown = item.id }, modifier = Modifier.width(56.dp)) { Text("確認") }
-            TextButton(onClick = { deleting = item.id }, enabled = vm.unwrittenWriting != item.id, modifier = Modifier.width(56.dp)) { Text("削除") }
-            ActionButton(
-                if (vm.unwrittenWriting == item.id) "書込中" else "Hub へ書き込み",
-                enabled = block == null && vm.unwrittenWriting == null && !vm.importRunning,
-                modifier = Modifier.width(112.dp),
-            ) { vm.writeUnwritten(item.id) }
-        }
+private fun QrImportSection(vm: RemoteViewModel, hubDemos: List<HubDemo>?) {
+    var deleting by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("QR の取り込み（${DEVICE_WORD}に保存）", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        // Fixed width whether or not there is something to delete.
+        TextButton(onClick = { deleting = true }, enabled = vm.qrImport != null, modifier = Modifier.width(72.dp)) { Text("削除") }
     }
-    vm.unwrittenPresets.firstOrNull { it.id == shown }?.let { item ->
-        val slots = vm.selectedHubPresets
-        AlertDialog(
-            onDismissRequest = { shown = null },
-            title = { Text(item.preset.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-            text = {
-                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    item.preset.steps.forEachIndexed { n, step -> Text("${n + 1}. ${stepSummary(step, hubDemos)}", style = MaterialTheme.typography.bodySmall) }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("書き込む枠", style = MaterialTheme.typography.bodySmall)
-                        HubPresets.NUMBERS.forEach { number ->
-                            FilterChip(selected = item.slot == number, enabled = vm.unwrittenWriting != item.id,
-                                onClick = { vm.setUnwrittenSlot(item.id, number) }, label = { Text("$number") })
-                        }
-                    }
-                    // Fixed line: what is in the chosen slot now.
-                    val (text, overwrite) = slotNote(item.slot, slots.getOrNull(item.slot - 1))
-                    Text(text, style = MaterialTheme.typography.bodySmall, color = if (overwrite) StatusRed else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            },
-            confirmButton = { TextButton(onClick = { shown = null }) { Text("閉じる") } },
+    val import = vm.qrImport
+    if (import == null) {
+        Text(
+            "上の「QR から取り込み」で読んだプレイリストがここに残り、もう一度開始できます（プリセット 1〜3 は変えません）",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    } else {
+        QrImportContent(vm, import, hubDemos) { vm.startQrImport(it) }
     }
-    vm.unwrittenPresets.firstOrNull { it.id == deleting }?.let { item ->
+    if (deleting) {
         AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("未書き込みのプリセットを削除しますか？") },
-            text = { Text("「${item.preset.name}」を${DEVICE_WORD}から消します（Hub のプリセットは変わりません）") },
-            confirmButton = { TextButton(onClick = { deleting = null; vm.deleteUnwritten(item.id) }) { Text("削除") } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("やめる") } },
+            onDismissRequest = { deleting = false },
+            title = { Text("QR の取り込みを削除しますか？") },
+            text = { Text("${DEVICE_WORD}に残した取り込みを消します（Hub のプリセットは変わりません）") },
+            confirmButton = { TextButton(onClick = { deleting = false; vm.clearQrImport() }) { Text("削除") } },
+            dismissButton = { TextButton(onClick = { deleting = false }) { Text("やめる") } },
         )
     }
 }

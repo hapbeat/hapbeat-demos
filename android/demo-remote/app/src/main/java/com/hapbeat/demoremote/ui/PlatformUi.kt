@@ -9,8 +9,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -58,8 +56,8 @@ fun PlatformMainActionSlot(vm: RemoteViewModel, onOpen: () -> Unit, modifier: Mo
 fun PlatformExtraScreen(vm: RemoteViewModel, onBack: () -> Unit) = Unit
 
 /**
- * Reads a showcase QR with the in-app scanner (zxing-android-embedded). The camera permission is asked
- * right before the first scan; the result goes to the import confirmation dialog.
+ * 「QR から取り込み」 (large, right above the tabs): reads a showcase QR with the in-app scanner (zxing-android-embedded).
+ * The camera permission is asked right before the first scan; the result goes to the import confirmation dialog.
  */
 @Composable
 fun PlatformQrImportButton(vm: RemoteViewModel, modifier: Modifier) {
@@ -77,14 +75,11 @@ fun PlatformQrImportButton(vm: RemoteViewModel, modifier: Modifier) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) scan.launch(scanOptions()) else vm.onQrCameraDenied()
     }
-    TextButton(
-        onClick = {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                scan.launch(scanOptions())
-            } else {
-                permission.launch(Manifest.permission.CAMERA)
-            }
-        },
-        modifier = modifier,
-    ) { Text("QR から Hub に取り込む") }
+    ActionButton("QR から取り込み", enabled = true, modifier = modifier) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            scan.launch(scanOptions())
+        } else {
+            permission.launch(Manifest.permission.CAMERA)
+        }
+    }
 }

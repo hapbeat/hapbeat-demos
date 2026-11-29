@@ -6,7 +6,7 @@ package com.hapbeat.demoremote.data
  */
 data class PresetStep(val demoId: String, val options: Map<String, String> = emptyMap(), val retry: Boolean = false)
 
-/** A preset handed over from the web showcase (QR / link); written into one of the Hub's slots with PRESET_SET. */
+/** A preset handed over from the web showcase (QR / link); kept in the phone's QR import slot and started with HUB_START (not stored on the Hub). */
 data class RemotePreset(val name: String, val steps: List<PresetStep>)
 
 /**

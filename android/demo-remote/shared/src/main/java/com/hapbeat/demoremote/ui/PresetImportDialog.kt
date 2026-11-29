@@ -7,34 +7,28 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
-import com.hapbeat.demoremote.DEVICE_WORD
 import com.hapbeat.demoremote.RemoteViewModel
-import com.hapbeat.demoremote.data.HubPresetSlot
-import com.hapbeat.demoremote.data.HubPresets
+import com.hapbeat.demoremote.data.HubDemo
+import com.hapbeat.demoremote.data.QrImport
 import com.hapbeat.demoremote.data.TransferResult
 
 /**
- * Confirmation before presets from a QR / link are written to the selected HMD's Hub: name and demo order (with
- * options) of each one, and the slot (1..3) it goes into, saying when that slot is overwritten. Writing never starts
- * a session. While the Hub is not in front (or a write failed) 後で書き込む keeps them on the phone as unwritten, with
- * the chosen slots. A refused payload shows only the reason.
+ * Confirmation of a QR / link import: the playlist (name, demos with options), 本数 (3 / 4 / すべて) and 開始 for each
+ * preset. 開始 puts the import into the phone's QR import slot and starts it at once; 取り込むだけ only puts it there.
+ * Hub presets 1..3 are never written. A refused payload shows only the reason.
  */
 @Composable
 fun PresetImportDialog(vm: RemoteViewModel) {
@@ -46,85 +40,67 @@ fun PresetImportDialog(vm: RemoteViewModel) {
             text = { Text(pending.message, color = StatusRed) },
             confirmButton = { TextButton(onClick = vm::dismissImport) { Text("閉じる") } },
         )
-        is TransferResult.Accepted -> {
-            // Preset i goes to slot i+1 unless the user picks another.
-            val targets = remember(pending) { pending.presets.indices.map { it + 1 }.toMutableStateList() }
-            val slots = vm.selectedHubPresets
-            val block = vm.hubPresetBlockReason
-            val duplicate = targets.toSet().size != targets.size
-            AlertDialog(
-                // Only the buttons close it: a tap outside (e.g. while unlocking the phone) must not drop the import.
-                onDismissRequest = {},
-                properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-                title = { Text("Hub に取り込む（${pending.presets.size} 件）") },
-                text = {
-                    Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "${vm.selectedQuest?.label ?: "-"} の Hub のプリセットに書き込みます。書き込むだけで、セッションは始まりません",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        // Fixed for this import: per-demo (device) options a preset never holds were taken out.
-                        if (pending.droppedDeviceOptions.isNotEmpty()) {
-                            Text(
-                                "${pending.droppedDeviceOptions.joinToString("、")}は Quest ごとの設定のため、プリセットから外しました（デモタブで設定）",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        pending.presets.forEachIndexed { i, preset ->
-                            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp)) {
-                                Text(preset.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                preset.steps.forEachIndexed { n, step ->
-                                    Text("${n + 1}. ${stepSummary(step)}", style = MaterialTheme.typography.bodySmall)
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("書き込む枠", style = MaterialTheme.typography.bodySmall)
-                                    HubPresets.NUMBERS.forEach { number ->
-                                        FilterChip(selected = targets[i] == number, onClick = { targets[i] = number }, label = { Text("$number") })
-                                    }
-                                }
-                                // Fixed line: what is in the chosen slot now.
-                                val (text, overwrite) = slotNote(targets[i], slots.getOrNull(targets[i] - 1))
-                                Text(text, style = MaterialTheme.typography.bodySmall, color = if (overwrite) StatusRed else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        // Fixed line: progress / failure, else why writing may not work now.
-                        val (status, error) = when {
-                            vm.importStatus.first.isNotEmpty() -> vm.importStatus
-                            duplicate -> "同じ枠を 2 回選んでいます" to true
-                            block != null -> "$block。「後で書き込む」で${DEVICE_WORD}に保存できます" to true
-                            else -> " " to false
-                        }
-                        Text(status, style = MaterialTheme.typography.bodySmall, color = if (error) StatusRed else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                },
-                confirmButton = {
-                    // The Hub is checked with a fresh STATE when pressed, so a stale "not in front" does not block it.
-                    TextButton(
-                        onClick = { vm.confirmImport(targets.toList()) },
-                        enabled = !duplicate && vm.demoSwitchBlockReason == null && !vm.importRunning,
-                        modifier = Modifier.width(112.dp),
-                    ) { Text("書き込む") }
-                },
-                dismissButton = {
-                    Row {
-                        // Only when the Hub cannot take it now (not in front / no answer / a write failed).
-                        TextButton(
-                            onClick = { vm.keepImportForLater(targets.toList()) },
-                            enabled = !duplicate && !vm.importRunning && (block != null || vm.importStatus.second),
-                        ) { Text("後で書き込む（${DEVICE_WORD}に保存）") }
-                        TextButton(onClick = vm::dismissImport, enabled = !vm.importRunning) { Text("やめる") }
-                    }
-                },
-            )
-        }
+        is TransferResult.Accepted -> AlertDialog(
+            // Only the buttons close it: a tap outside (e.g. while unlocking the phone) must not drop the import.
+            onDismissRequest = {},
+            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+            title = { Text("QR の取り込み") },
+            text = {
+                Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "${vm.selectedQuest?.label ?: "-"} で始めます。QR の取り込み枠に入れ（前の取り込みと入れ替わります）、Hub のプリセット 1〜3 は変えません",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    QrImportContent(vm, pending, vm.selectedHubDemos) { vm.acceptImport(it) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.acceptImport() }) { Text("取り込むだけ") } },
+            dismissButton = { TextButton(onClick = vm::dismissImport) { Text("やめる") } },
+        )
     }
 }
 
-/** What writing into slot [number] replaces: (text, true when existing content is overwritten). */
-internal fun slotNote(number: Int, slot: HubPresetSlot?): Pair<String, Boolean> = when {
-    slot == null -> "プリセット $number の中身は未確認です（あれば上書き）" to true
-    slot.stepCount == 0 && slot.preset.name.isEmpty() -> "プリセット $number は空きです" to false
-    else -> "上書き: プリセット $number「${slot.preset.name.ifEmpty { "名前なし" }}」（${slot.stepCount} 本）" to true
+/**
+ * The content of an import (the dialog and the 起動 tab's QR import slot): 本数, per-demo options taken out, and each
+ * preset with its demos (the ones past 本数 dimmed as not played this time) and 開始 ([onStart] with its index).
+ */
+@Composable
+internal fun QrImportContent(vm: RemoteViewModel, import: TransferResult.Accepted, hubDemos: List<HubDemo>?, onStart: (Int) -> Unit) {
+    Text("本数（先頭から。混み具合で選ぶ）", style = MaterialTheme.typography.bodySmall)
+    // Same width for the three; the chosen one filled, never bold (the width would change).
+    ButtonGrid(QrImport.PLAY_COUNTS, columns = QrImport.PLAY_COUNTS.size) { count, modifier ->
+        ActionButton(
+            QrImport.playCountText(count), enabled = true, modifier = modifier, outlined = vm.qrPlayCount != count, compact = true,
+        ) { vm.selectQrPlayCount(count) }
+    }
+    // Per-demo (device) options a playlist never holds were taken out.
+    if (import.droppedDeviceOptions.isNotEmpty()) {
+        Text(
+            "${import.droppedDeviceOptions.joinToString("、")}は Quest ごとの設定のため外しました（デモタブで設定）",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    val block = vm.qrStartBlockReason
+    import.presets.forEachIndexed { i, preset ->
+        val played = QrImport.playedCount(preset.steps, vm.qrPlayCount)
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(preset.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text("${played} 本で開始（全 ${preset.steps.size} 本）", style = MaterialTheme.typography.bodySmall)
+                }
+                ActionButton("開始", enabled = block == null) { onStart(i) }
+            }
+            preset.steps.forEachIndexed { n, step ->
+                val skipped = n >= played
+                Text(
+                    "${n + 1}. ${stepSummary(step, hubDemos)}" + if (skipped) "（今回は遊ばない）" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (skipped) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+    // Fixed line: why 開始 is off.
+    Text(block ?: " ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
 }

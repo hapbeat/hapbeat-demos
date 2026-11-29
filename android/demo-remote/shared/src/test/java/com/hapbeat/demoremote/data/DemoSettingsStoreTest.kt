@@ -85,7 +85,7 @@ class DemoSettingsStoreTest {
         // A copy kept from before the 3 dB steps (-2 dB): the value is dropped, so the screen shows the default.
         val old = DemoSettingsStore.decode("""{"version":2,"hubs":{"$hub":{"boxing":{"hub":{"haptics_db":"2","round":"30"},"unwritten":{"haptics_db":"4"}}}}}""")
         assertEquals(DemoSettingsEntry(mapOf("round" to "30")), DemoSettingsStore.entry(old, hub, "boxing"))
-        assertEquals(listOf("round"), DemoCatalog.stepOptionsFor("boxing", emptyMap()).map { it.id })
+        assertEquals(listOf("tutorial", "round"), DemoCatalog.stepOptionsFor("boxing", emptyMap()).map { it.id })
         assertEquals(mapOf("round" to "30"), DemoCatalog.applicableOptions("boxing", mapOf("round" to "30", "haptics_db" to "6")))
         assertEquals(listOf(PresetStep("boxing", mapOf("round" to "30"))),
             HubPresets.normalize(listOf(PresetStep("boxing", mapOf("round" to "30", "haptics_db" to "6")))))
@@ -98,9 +98,9 @@ class DemoSettingsStoreTest {
         val plain = PresetTransfer.parsePayload("""{"version":1,"presets":[{"name":"A","steps":[{"demo_id":"volley"}]}]}""") as TransferResult.Accepted
         assertTrue(plain.droppedDeviceOptions.isEmpty())
 
-        // An unwritten preset stored with one (before) is read back without it.
-        val kept = UnwrittenPresets.add(emptyList(), listOf(RemotePreset("A", listOf(PresetStep("boxing", mapOf("haptics_db" to "6"))))), listOf(1))
-        assertEquals(listOf(PresetStep("boxing")), UnwrittenPresets.decode(UnwrittenPresets.encode(kept)).single().preset.steps)
+        // A QR import slot stored with one (before) is read back without it.
+        val kept = QrImport.encode(listOf(RemotePreset("A", listOf(PresetStep("boxing", mapOf("haptics_db" to "6"))))))
+        assertEquals(listOf(PresetStep("boxing")), QrImport.decode(kept)?.presets?.single()?.steps)
     }
 
     @Test

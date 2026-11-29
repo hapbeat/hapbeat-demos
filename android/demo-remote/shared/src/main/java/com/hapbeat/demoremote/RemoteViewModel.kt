@@ -37,8 +37,7 @@ import com.hapbeat.demoremote.data.RemoteLogFile
 import com.hapbeat.demoremote.data.SettingsStore
 import com.hapbeat.demoremote.data.TransferResult
 import com.hapbeat.demoremote.data.UnwrittenDemoSettings
-import com.hapbeat.demoremote.data.UnwrittenPreset
-import com.hapbeat.demoremote.data.UnwrittenPresets
+import com.hapbeat.demoremote.data.QrImport
 import com.hapbeat.demoremote.mirror.MirrorRelayMode
 import com.hapbeat.demoremote.mirror.MirrorRoute
 import com.hapbeat.demoremote.mirror.MirrorSession
@@ -175,18 +174,13 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
     var presetSaving by mutableStateOf(false); private set
     /** Presets read from a QR / link and waiting for the user's confirmation (or the reason they were refused). */
     var pendingImport by mutableStateOf<TransferResult?>(null); private set
-    /** Fixed line of the import dialog: write progress / failure (text, isError). */
-    var importStatus by mutableStateOf("" to false); private set
-    var importRunning by mutableStateOf(false); private set
     /**
-     * Presets imported from a QR / link and not written to a Hub yet, with their chosen slot. Kept in the settings, so
-     * they survive closing the app; removed once written or deleted.
+     * The QR import slot ([QrImport]): the presets of the last QR / link taken in, replaced by each import; null while
+     * empty. Kept in the settings, so it survives closing the app. Hub presets 1..3 are never written from a QR.
      */
-    val unwrittenPresets = mutableStateListOf<UnwrittenPreset>()
-    /** Fixed line of the unwritten presets: write progress / result (text, isError). */
-    var unwrittenStatus by mutableStateOf("" to false); private set
-    /** Id of the unwritten preset being written, or null. */
-    var unwrittenWriting by mutableStateOf<Long?>(null); private set
+    var qrImport by mutableStateOf<TransferResult.Accepted?>(null); private set
+    /** 本数 of a QR import's start ([QrImport.PLAY_COUNTS]); kept in the settings for the next import. */
+    var qrPlayCount by mutableStateOf(settings.qrPlayCount); private set
     /** Fixed-area notice (text, isError). */
     var notice by mutableStateOf("" to false); private set
     var adbMessage by mutableStateOf(""); private set
@@ -393,7 +387,7 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
                 }
             }
         }
-        unwrittenPresets.addAll(UnwrittenPresets.decode(settings.unwrittenPresets))
+        qrImport = QrImport.decode(settings.qrImport)
     }
 
     private fun reopenSocket() {
@@ -1663,6 +1657,14 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
         val known = DemoCatalog.sessionApps.firstOrNull { it.demoId == demoId }
         val adbCommand = known?.takeIf { quest.adb == AdbState.CONNECTED && quest.installed?.contains(it.packageName) == true }
             ?.let { runCatching { DemoCatalog.hubSessionCommand(demoId, options) }.getOrNull() }
+        startPlan(quest, listOf(step), title, adbCommand)
+    }
+
+    /**
+     * Starts [steps] as one Demo Session on [quest]'s Hub without storing them: HUB_START with the Hub in front, else
+     * [adbCommand] (the Hub start extra) when there is one, else SWITCH to the Hub and then HUB_START ([startSession]).
+     */
+    private fun startPlan(quest: QuestState, steps: List<PresetStep>, title: String, adbCommand: String?) {
         val config = authConfig
         sessionStarting = true
         scope.launch {
@@ -1671,12 +1673,12 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
                 when {
                     current == DemoCatalog.HUB_ID -> {
                         if (refusedNotForeground(quest.ip, quest.label, "開始 $title")) return@launch
-                        sendHubStart(quest, step, title)
+                        sendHubStart(quest, steps, title)
                     }
                     adbCommand != null -> startThroughHub(title, adbCommand)
                     current != null -> {
                         if (refusedNotForeground(quest.ip, quest.label, "開始 $title")) return@launch
-                        if (switchToHub(quest, config)) sendHubStart(quest, step, title)
+                        if (switchToHub(quest, config)) sendHubStart(quest, steps, title)
                     }
                     else -> addLog(quest.label, "開始 $title", null, LogState.ERROR,
                         "応答なし（デモが起動していない／スリープ／届いていない）。adb 接続か「Hub を開く」の後に使えます")
@@ -1715,11 +1717,11 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
         return false
     }
 
-    /** HUB_START of one [step] to [quest]'s Hub; READY once the demo has the foreground. */
-    private suspend fun sendHubStart(quest: QuestState, step: PresetStep, title: String) {
+    /** HUB_START of [steps] to [quest]'s Hub (not stored there); READY once the first demo has the foreground. */
+    private suspend fun sendHubStart(quest: QuestState, steps: List<PresetStep>, title: String) {
         val config = authConfig
         val seq = reserveSeq() ?: return
-        val payload = DemoSwitchProtocol.buildHubStart(controllerId, seq, HubPresets.normalize(listOf(step)), config)
+        val payload = DemoSwitchProtocol.buildHubStart(controllerId, seq, HubPresets.normalize(steps), config)
         if (payload.toByteArray(Charsets.UTF_8).size > DemoSwitchProtocol.MAX_PAYLOAD_BYTES) {
             addLog(quest.label, "開始 $title", null, LogState.ERROR, "大きすぎて送れません")
             return
@@ -2152,7 +2154,7 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
         }
     }
 
-    // ---- preset transfer (QR / link from the web showcase) ----
+    // ---- QR import (QR / link from the web showcase) ----
 
     /** Text read by the in-app QR scanner. Only the showcase link is accepted. */
     fun importFromQr(text: String) {
@@ -2160,9 +2162,6 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
         pendingImport = if (token == null) TransferResult.Rejected("プリセットの QR ではありません") else PresetTransfer.decodeToken(token)
         logImport("QR")
     }
-
-    /** Indices of the pending import already written to the Hub (not kept again by [keepImportForLater]). */
-    private val importWritten = mutableSetOf<Int>()
 
     /** `hapbeat-remote://preset?d=...` opened from the browser. Other URIs are ignored. */
     fun importFromLink(uri: String) {
@@ -2176,121 +2175,66 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
     }
 
     /**
-     * The user approved: writes imported preset i into Hub slot [targets][i] with PRESET_SET, one after another
-     * (the Hub takes one operation at a time). Nothing is started. Each write checks the Hub with a fresh STATE first;
-     * a failure keeps the dialog open with the reason, where the rest can be kept for later ([keepImportForLater]).
+     * The user approved the confirmation: the import replaces the QR import slot (Hub presets 1..3 stay as they are).
+     * [start] (an index of its presets) also starts that preset at once ([startQrImport]).
      */
-    fun confirmImport(targets: List<Int>) {
-        val imported = (pendingImport as? TransferResult.Accepted)?.presets ?: return
-        if (importRunning) return
-        if (targets.size != imported.size || targets.toSet().size != targets.size || targets.any { it !in HubPresets.NUMBERS }) return
-        val quest = selectedQuest ?: return
-        if (demoSwitchBlockReason != null) return
-        importRunning = true
-        scope.launch {
-            try {
-                imported.forEachIndexed { i, preset ->
-                    if (i in importWritten) return@forEachIndexed
-                    val number = targets[i]
-                    importStatus = "プリセット $number に書き込み中…（${i + 1}/${imported.size}）" to false
-                    // Shown on the Hub's top screen: the transfer format has no visibility of its own.
-                    val (text, state) = writeHubPreset(quest, number, HubPreset(preset.name, visible = true, preset.steps)) {}
-                    if (state != LogState.READY) {
-                        importStatus = "プリセット $number に書き込めませんでした: $text" to true
-                        if (selectedIp == quest.ip) readHubPresets(targets.take(i + 1))
-                        return@launch
-                    }
-                    importWritten += i
-                }
-                pendingImport = null
-                importWritten.clear()
-                importStatus = "" to false
-                setNotice("Hub のプリセットに ${imported.size} 件書き込みました", false)
-                if (selectedIp == quest.ip) readHubPresets(targets)
-            } finally {
-                importRunning = false
-            }
-        }
+    fun acceptImport(start: Int? = null) {
+        val accepted = pendingImport as? TransferResult.Accepted ?: return
+        qrImport = accepted
+        settings.qrImport = QrImport.encode(accepted.presets)
+        pendingImport = null
+        fileLog("取り込み: ${accepted.presets.size} 件を QR の取り込み枠に保存")
+        if (start != null) startQrImport(start) else setNotice("QR の取り込み枠に入れました（起動タブから開始できます）", false)
     }
 
     fun dismissImport() {
-        if (importRunning) return
         pendingImport = null
-        importWritten.clear()
-        importStatus = "" to false
     }
 
-    /**
-     * The Hub is not in front or does not answer: keeps the imported presets not written yet on the phone as unwritten,
-     * each with its chosen slot (written later from the session tab). Closes the dialog.
-     */
-    fun keepImportForLater(targets: List<Int>) {
-        val imported = (pendingImport as? TransferResult.Accepted)?.presets ?: return
-        if (importRunning) return
-        if (targets.size != imported.size || targets.toSet().size != targets.size || targets.any { it !in HubPresets.NUMBERS }) return
-        val keep = imported.indices.filter { it !in importWritten }
-        val updated = UnwrittenPresets.add(unwrittenPresets, keep.map { imported[it] }, keep.map { targets[it] })
-        unwrittenPresets.clear()
-        unwrittenPresets.addAll(updated)
-        saveUnwritten()
-        pendingImport = null
-        importWritten.clear()
-        importStatus = "" to false
-        setNotice("未書き込みのプリセットとして${DEVICE_WORD}に ${keep.size} 件保存しました（起動タブから Hub に書き込めます）", false)
-        fileLog("取り込み: ${keep.size} 件を未書き込みとして保存")
+    /** Empties the QR import slot (削除). */
+    fun clearQrImport() {
+        qrImport = null
+        settings.qrImport = ""
     }
 
-    private fun saveUnwritten() {
-        settings.unwrittenPresets = UnwrittenPresets.encode(unwrittenPresets)
+    /** 本数 of the next start (3 / 4 / すべて), kept for the next import too. */
+    fun selectQrPlayCount(count: Int) {
+        if (!QrImport.isPlayCount(count)) return
+        qrPlayCount = count
+        settings.qrPlayCount = count
     }
 
-    /** Changes the Hub slot an unwritten preset goes into. */
-    fun setUnwrittenSlot(id: Long, slot: Int) {
-        if (slot !in HubPresets.NUMBERS || unwrittenWriting == id) return
-        val i = unwrittenPresets.indexOfFirst { it.id == id }
-        if (i < 0) return
-        unwrittenPresets[i] = unwrittenPresets[i].copy(slot = slot)
-        saveUnwritten()
-    }
-
-    fun deleteUnwritten(id: Long) {
-        if (unwrittenWriting == id) return
-        if (unwrittenPresets.removeAll { it.id == id }) {
-            saveUnwritten()
-            unwrittenStatus = "" to false
+    /** Why a preset of the QR import slot cannot be started now, or null. */
+    val qrStartBlockReason: String?
+        get() = when {
+            selectedQuest == null -> "宛先の Quest を選んでください"
+            sessionStarting -> "起動中…"
+            else -> null
         }
-    }
 
     /**
-     * 「Hub へ書き込み」: PRESET_SET of the unwritten preset [id] into its slot of the selected HMD's Hub (`visible` true,
-     * like an import). Removed from the phone once written; kept with the reason otherwise.
+     * 開始 of preset [index] of the QR import slot: its first [qrPlayCount] demos as one Demo Session that the Hub does
+     * not store ([startPlan]: HUB_START, or the Hub start extra `steps` over adb). Hub presets 1..3 are not touched.
      */
-    fun writeUnwritten(id: Long) {
-        val item = unwrittenPresets.firstOrNull { it.id == id } ?: return
+    fun startQrImport(index: Int) {
+        val preset = qrImport?.presets?.getOrNull(index) ?: return
         val quest = selectedQuest ?: return
-        if (unwrittenWriting != null || importRunning || demoSwitchBlockReason != null) return
-        unwrittenWriting = id
-        unwrittenStatus = "「${item.preset.name}」をプリセット ${item.slot} に書き込み中…" to false
-        scope.launch {
-            try {
-                val (text, state) = writeHubPreset(quest, item.slot, HubPreset(item.preset.name, visible = true, item.preset.steps)) {}
-                if (state == LogState.READY) {
-                    unwrittenPresets.removeAll { it.id == id }
-                    saveUnwritten()
-                    unwrittenStatus = "「${item.preset.name}」をプリセット ${item.slot} に書き込みました" to false
-                    if (selectedIp == quest.ip) readHubPresets(listOf(item.slot))
-                } else {
-                    unwrittenStatus = "プリセット ${item.slot} に書き込めませんでした: $text" to true
-                }
-            } finally {
-                unwrittenWriting = null
-            }
+        if (sessionStarting) return
+        val steps = HubPresets.normalize(QrImport.playedSteps(preset.steps, qrPlayCount))
+        val title = "QR「${preset.name}」（${steps.size} 本）"
+        HubPresets.stepsProblem(steps, selectedHubDemos)?.let {
+            setNotice("$title を開始できません: $it", true)
+            return
         }
+        val installed = quest.installed
+        val allInstalled = installed != null && steps.all { step ->
+            DemoCatalog.sessionApps.firstOrNull { it.demoId == step.demoId }?.packageName?.let(installed::contains) == true
+        }
+        val adbCommand = if (quest.adb == AdbState.CONNECTED && allInstalled) runCatching { DemoCatalog.hubPlanCommand(steps) }.getOrNull() else null
+        startPlan(quest, steps, title, adbCommand)
     }
 
     private fun logImport(source: String) {
-        importWritten.clear()
-        importStatus = "" to false
         refreshHubState()
         when (val result = pendingImport) {
             is TransferResult.Accepted -> fileLog("取り込み（$source）: ${result.presets.size} 件を確認待ち")

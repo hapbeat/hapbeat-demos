@@ -1,6 +1,7 @@
 package com.hapbeat.demoremote
 
 import com.hapbeat.demoremote.data.HubDemo
+import com.hapbeat.demoremote.data.PresetStep
 import com.hapbeat.demoremote.protocol.DemoSwitchMessage
 import com.hapbeat.demoremote.protocol.MiniJson
 
@@ -43,6 +44,10 @@ object DemoCatalog {
         DemoOption("round_seconds", "試合の長さ", "30", listOf(OptionValue("30", "30秒"), OptionValue("60", "60秒"))),
         DemoOption("difficulty", "相手の強さ", "normal", listOf(OptionValue("normal", "ふつう"), OptionValue("strong", "強い"))),
         DemoOption("mode", "モード", "match", listOf(OptionValue("match", "試合"), OptionValue("free", "フリープレイ"))),
+        DemoOption("aim_assist", "照準補正", "on", listOf(OptionValue("on", "あり"), OptionValue("off", "なし"))),
+    )
+    private val FPS_OPTIONS = listOf(
+        DemoOption("tutorial", "チュートリアル", "on", listOf(OptionValue("on", "あり"), OptionValue("off", "なし"))),
     )
     private val VOLLEY_OPTIONS = listOf(
         DemoOption("scene", "モード", "block", listOf(
@@ -54,6 +59,7 @@ object DemoCatalog {
             whenValues = mapOf("scene" to setOf("block", "receive", "match"))),
     )
     private val BOXING_OPTIONS = listOf(
+        DemoOption("tutorial", "チュートリアル", "on", listOf(OptionValue("on", "あり"), OptionValue("off", "なし"))),
         DemoOption("round", "ラウンド", "55", listOf(OptionValue("30", "30秒"), OptionValue("55", "55秒"))),
         // The cut in dB as a non-negative number ("3" = -3 dB): option values cannot start with "-". 3 dB steps to -24 dB. scope device.
         DemoOption("haptics_db", "触覚の強さ", "3", listOf(OptionValue("0", "0 dB"), OptionValue("3", "-3 dB"), OptionValue("6", "-6 dB"), OptionValue("9", "-9 dB"), OptionValue("12", "-12 dB"), OptionValue("15", "-15 dB"), OptionValue("18", "-18 dB"), OptionValue("24", "-24 dB")),
@@ -87,7 +93,7 @@ object DemoCatalog {
         DemoApp("trex-encounter", "T-Rex Encounter", "com.hapbeat.trexencounter", thumbnail = "thumbs/trex-encounter.webp"),
         DemoApp("safety-mill", "Safety Mill", "com.hapbeat.safetymill", thumbnail = "thumbs/safety-mill.webp"),
         DemoApp(ENERGY_DUEL_ID, "Energy Duel", "jp.hapbeat.energyduel", ENERGY_DUEL_OPTIONS, thumbnail = "thumbs/energy-duel.webp"),
-        DemoApp("fps", "FPS", "com.hapbeat.fpsdemo", thumbnail = "thumbs/fps.webp"),
+        DemoApp("fps", "FPS", "com.hapbeat.fpsdemo", FPS_OPTIONS, thumbnail = "thumbs/fps.webp"),
         DemoApp(MORPH_ID, "MORPH", MORPH_PACKAGE, MORPH_OPTIONS, thumbnail = "thumbs/morph.webp"),
     )
 
@@ -188,6 +194,27 @@ object DemoCatalog {
         val json = MiniJson.write(linkedMapOf<String, Any?>("version" to 1, "demo_id" to demoId).apply {
             if (applicable.isNotEmpty()) put("options", LinkedHashMap(applicable))
         })
+        return "am start -n $HUB_COMPONENT --es $HUB_START_EXTRA ${shellQuote(json)}"
+    }
+
+    /**
+     * Starts a Demo Session of [steps] (a plan that is not stored on the Hub, like a QR import) through the Hub's external
+     * start extra `steps` (demo-session.md「Hub を外部から起動してセッションを始める」). Each step is checked like a preset
+     * step; options a step does not set are the descriptor defaults.
+     */
+    fun hubPlanCommand(steps: List<PresetStep>): String {
+        require(steps.size in 1..32)
+        steps.forEach { requireValidStep(it.demoId, it.options) }
+        val json = MiniJson.write(linkedMapOf<String, Any?>(
+            "version" to 1,
+            "steps" to steps.map { step ->
+                linkedMapOf<String, Any?>("demo_id" to step.demoId).apply {
+                    val applicable = applicableOptions(step.demoId, step.options)
+                    if (applicable.isNotEmpty()) put("options", LinkedHashMap(applicable))
+                    if (step.retry) put("retry", true)
+                }
+            },
+        ))
         return "am start -n $HUB_COMPONENT --es $HUB_START_EXTRA ${shellQuote(json)}"
     }
 
