@@ -188,6 +188,17 @@ The participant's eye height is forced to the demo's authored value, whatever fl
 - **What each demo does**: a demo with its own floor tracking (a component that writes the camera offset's Y every frame, such as Volley's `VolleyFloorTracking` or Energy Duel's `EnergyFloorTracking`) implements `IDemoSessionHeight` on its host and sets its own height correction so the head is `target` above its floor (it is called repeatedly and must not accumulate). Any other demo does nothing.
 - **Tests**: `DemoEyeHeightTests` (EditMode): the correction, the rig move in Floor and Device tracking, 視線をリセット calling the host's `ApplyEyeHeight` after its alignment with the settings' target (not in the Hub), and the default rig move from the start floor.
 
+### Haptics delivery (0.1.0-d34)
+
+Follows contracts `194150c` (demo-session.md "触覚の送り方"; descriptor and ticket `haptics_delivery`, HUB_SETTINGS / HUB_SETTINGS_SET optional `haptics_delivery` signed last).
+
+- **Declare it** in the descriptor only once the demo's Kit and FIRE table exist: `"haptics_delivery":["stream","fire"]` (`DemoSessionDescriptor.SupportsFireDelivery`). Without it the demo never receives `fire`.
+- **Ticket**: `DemoSessionTicket.HapticsDelivery` (`stream` when omitted; only `fire` is written, since a runtime built before it rejects the field). It is carried to the following steps like `narration_volume`.
+- **Kept on the headset**: a demo that declares `fire` stores the ticket's value (stream when omitted) in PlayerPrefs (`hapbeat.demo_session.device_option/<demo_id>/@haptics_delivery`) and, started without a ticket, uses the stored value. `DemoSession.HapticsDelivery` is null when the descriptor does not declare `fire` or nothing is stored yet; `DemoSession.HapticsDeliveryChanged` fires when it gets a value.
+- **Apply** (assembly `Hapbeat.DemoSwitch.HapbeatSdk`): `DemoHapticsDeliveryApplier` sets `Hapbeat.HapbeatDelivery.Mode` by reflection, so a demo pinned to an SDK without it still compiles and streams (one warning). It logs `HAPBEAT_HAPTICS_DELIVERY <stream|fire>`. No demo code is needed.
+- **Hub**: `DemoSwitchHubSettings.HapticsDelivery` is always sent in HUB_SETTINGS; `HUB_SETTINGS_SET` without it passes null to `TryStoreSettings` (keep the Hub's value).
+- **Tests**: `DemoSessionHapticsDeliveryTests`, `DemoHapticsDeliveryApplierTests`, and the HUB_SETTINGS vectors in `DemoSwitchHubProtocolTests`.
+
 ## Controller flow and IP discovery
 
 The headset IP does not need to be entered manually. When no explicit target IP is configured, broadcast a version 1 `DISCOVER` request to UDP 7710 from the controller's stable UDP port. The running APK (also while it is not in the foreground) authenticates it and unicasts `HERE`, including its current demo ID, back to that source endpoint. Use the discovered address only when the collection window contains one valid responding IPv4; do not choose the first response when multiple headsets answer.

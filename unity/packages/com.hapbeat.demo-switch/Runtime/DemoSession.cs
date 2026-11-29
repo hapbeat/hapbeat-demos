@@ -38,6 +38,8 @@ namespace Hapbeat.DemoSwitch
         public static event Action<bool> HapticsEnabledChanged;
         public static event Action<bool> HapticsUiVisibleChanged;
         public static event Action<bool> RecenterUiVisibleChanged;
+        /// <summary>Raised when <see cref="HapticsDelivery"/> gets a value (also the same value again after a new ticket).</summary>
+        public static event Action<DemoHapticsDelivery> HapticsDeliveryChanged;
 
         /// <summary>Running a step (`index < len(steps)`) of a valid ticket for this demo.</summary>
         public static bool IsActive { get; private set; }
@@ -58,6 +60,12 @@ namespace Hapbeat.DemoSwitch
         /// <summary>The in-view 視線をリセット button is shown (ticket `recenter_ui`, CONTROL `recenter_ui_show` / `recenter_ui_hide`).</summary>
         public static bool RecenterUiVisible { get; private set; }
         public static bool IsCompletionShown => _completion != null;
+        /// <summary>
+        /// How this runtime sends its haptics (contracts demo-session.md 触覚の送り方), for a descriptor that declares `fire` only:
+        /// in session mode the ticket's `haptics_delivery` (omitted = stream), kept on this headset; without a ticket the value the
+        /// last ticket brought. Null when the descriptor does not declare `fire` or nothing was kept yet (the SDK's own default holds).
+        /// </summary>
+        public static DemoHapticsDelivery? HapticsDelivery { get; private set; }
 
         public static DemoSessionNext Next
         {
@@ -91,7 +99,11 @@ namespace Hapbeat.DemoSwitch
             Descriptor = LoadOwnDescriptor(_platform, _currentDemoId);
             if (_platform.TryTakeStringExtra(TicketExtra, out var json) && !TryBegin(json, _currentDemoId, Descriptor, out var error))
                 Debug.LogWarning("[Demo Session] Ticket ignored; starting normally. " + error);
-            if (!IsActive && Descriptor != null) _options = LoadDeviceOptions(Descriptor, _deviceOptionStore);
+            if (!IsActive && Descriptor != null)
+            {
+                _options = LoadDeviceOptions(Descriptor, _deviceOptionStore);
+                SetHapticsDelivery(LoadHapticsDelivery(Descriptor, _deviceOptionStore));
+            }
         }
 
         private static DemoSessionDescriptor LoadOwnDescriptor(IDemoSessionPlatform platform, string currentDemoId)
@@ -141,10 +153,18 @@ namespace Hapbeat.DemoSwitch
             }
 
             var warnings = new List<string>();
+            DemoHapticsDelivery? delivery = null;
             if (descriptor != null)
             {
                 _options = descriptor.Normalize(step.Options, warnings);
                 StoreDeviceOptions(descriptor, step.Options, _deviceOptionStore);
+                if (descriptor.SupportsFireDelivery)
+                {
+                    delivery = ticket.HapticsDelivery;
+                    StoreHapticsDelivery(descriptor, ticket.HapticsDelivery, _deviceOptionStore);
+                }
+                else if (ticket.HapticsDelivery == DemoHapticsDelivery.Fire)
+                    warnings.Add("haptics_delivery fire ignored: the descriptor does not declare fire.");
             }
             else
             {
@@ -159,6 +179,7 @@ namespace Hapbeat.DemoSwitch
             HapticsUiVisible = ticket.HapticsUi;
             RecenterUiVisible = ticket.RecenterUi;
             DemoNarration.NotifyIfChanged();
+            SetHapticsDelivery(delivery);
             Debug.Log("[Demo Session] Step " + (ticket.Index + 1) + " / " + ticket.Steps.Count + " (" + step.DemoId + ") session " + ticket.SessionId);
             return true;
         }
@@ -181,6 +202,8 @@ namespace Hapbeat.DemoSwitch
             HapticsEnabled = true;
             HapticsUiVisible = false;
             RecenterUiVisible = false;
+            HapticsDelivery = null;
+            HapticsDeliveryChanged = null;
             CompletionShown = null;
             Closed = null;
             HapticsEnabledChanged = null;
@@ -218,6 +241,33 @@ namespace Hapbeat.DemoSwitch
             foreach (var option in descriptor.Options)
                 if (option.IsDevice && received.TryGetValue(option.Id, out var value) && option.HasValue(value))
                     store.Set(descriptor.DemoId, option.Id, value);
+        }
+
+        /// <summary>
+        /// The kept `haptics_delivery` of a descriptor that declares `fire` (null for one that does not, or when nothing is kept);
+        /// an unreadable stored value is stream, with a warning.
+        /// </summary>
+        internal static DemoHapticsDelivery? LoadHapticsDelivery(DemoSessionDescriptor descriptor, IDemoDeviceOptionStore store)
+        {
+            if (!descriptor.SupportsFireDelivery || !store.TryGet(descriptor.DemoId, HapticsDeliveryStoreId, out var stored)) return null;
+            if (DemoHapticsDeliveries.TryParse(stored, out var delivery)) return delivery;
+            Debug.LogWarning("[Demo Session] Stored haptics_delivery " + stored + " is invalid; using stream.");
+            return DemoHapticsDelivery.Stream;
+        }
+
+        /// <summary>Keeps the ticket's `haptics_delivery` (stream when omitted) for a descriptor that declares `fire`.</summary>
+        internal static void StoreHapticsDelivery(DemoSessionDescriptor descriptor, DemoHapticsDelivery delivery, IDemoDeviceOptionStore store)
+        {
+            if (descriptor.SupportsFireDelivery) store.Set(descriptor.DemoId, HapticsDeliveryStoreId, DemoHapticsDeliveries.ToValue(delivery));
+        }
+
+        /// <summary>The store slot of `haptics_delivery`; `@` cannot start an option ID, so it never meets a descriptor option.</summary>
+        internal const string HapticsDeliveryStoreId = "@haptics_delivery";
+
+        private static void SetHapticsDelivery(DemoHapticsDelivery? delivery)
+        {
+            HapticsDelivery = delivery;
+            if (delivery.HasValue) HapticsDeliveryChanged?.Invoke(delivery.Value);
         }
 
         public static void RegisterHost(IDemoSessionHost host)

@@ -48,6 +48,7 @@ namespace Hapbeat.DemoSwitch.Tests
             public string Screen = DemoSwitchScreens.Main;
             public IReadOnlyList<string> StoredVisible;
             public int StoredNarrationVolume = -1;
+            public DemoHapticsDelivery? StoredHapticsDelivery;
             public DemoHandStyle? HandStyleSet;
             public Action<string> OnFailed;
             public bool IsBusy => Busy;
@@ -72,10 +73,11 @@ namespace Hapbeat.DemoSwitch.Tests
                 demoId = demoIds.FirstOrDefault(id => id != "volley" && id != "fps");
                 return demoId == null ? DemoSwitchPresetCheck.Ok : DemoSwitchPresetCheck.NotInstalled;
             }
-            public bool TryStoreSettings(bool hapticsUi, bool recenterUi, DemoHandStyle handStyle, int narrationVolume, bool staffWaiting, IReadOnlyList<string> visibleDemos, out string error)
+            public bool TryStoreSettings(bool hapticsUi, bool recenterUi, DemoHandStyle handStyle, int narrationVolume, bool staffWaiting,
+                DemoHapticsDelivery? hapticsDelivery, IReadOnlyList<string> visibleDemos, out string error)
             {
                 error = Stores ? null : "disk full";
-                if (Stores) { SettingsStored++; StoredVisible = visibleDemos; StoredNarrationVolume = narrationVolume; }
+                if (Stores) { SettingsStored++; StoredVisible = visibleDemos; StoredNarrationVolume = narrationVolume; StoredHapticsDelivery = hapticsDelivery; }
                 return Stores;
             }
             public bool TrySetHandStyle(DemoHandStyle style, out string error)
@@ -352,7 +354,7 @@ namespace Hapbeat.DemoSwitch.Tests
 
         const string HubSettingsGet = "{\"version\":1,\"type\":\"HUB_SETTINGS_GET\",\"controller_id\":\"remote-pixel\",\"nonce\":\"0123456789abcdef\",\"from\":0}";
         // hapbeat-contracts fixtures unsigned_hub_settings (FakeHost.ReadSettings returns its values).
-        const string HubSettingsExample = "{\"version\":1,\"type\":\"HUB_SETTINGS\",\"controller_id\":\"remote-pixel\",\"nonce\":\"0123456789abcdef\",\"revision\":3,\"haptics_ui\":false,\"recenter_ui\":true,\"hand_style\":\"ghost\",\"narration_volume\":50,\"staff_waiting\":false,\"player\":1,\"group\":-1,\"demo_count\":2,\"from\":0,\"demos\":[{\"demo_id\":\"volley\",\"title\":\"Volley\",\"visible\":true},{\"demo_id\":\"fps\",\"title\":\"FPS\",\"visible\":false}]}";
+        const string HubSettingsExample = "{\"version\":1,\"type\":\"HUB_SETTINGS\",\"controller_id\":\"remote-pixel\",\"nonce\":\"0123456789abcdef\",\"revision\":3,\"haptics_ui\":false,\"recenter_ui\":true,\"hand_style\":\"ghost\",\"narration_volume\":50,\"staff_waiting\":false,\"player\":1,\"group\":-1,\"demo_count\":2,\"from\":0,\"demos\":[{\"demo_id\":\"volley\",\"title\":\"Volley\",\"visible\":true},{\"demo_id\":\"fps\",\"title\":\"FPS\",\"visible\":false}],\"haptics_delivery\":\"fire\"}";
 
         // Two steps (volley, then trex-encounter), the first one with もう一度.
         const string SessionTicket = "{\"version\":1,\"session_id\":\"0f3a9c2e7b1d4a56\",\"index\":0,\"haptics_ui\":false,\"steps\":[" +
@@ -433,6 +435,7 @@ namespace Hapbeat.DemoSwitch.Tests
             ExpectStatus("READY", "ok");
             Assert.That(host.StoredVisible, Is.EqualTo(new[] { "fps", "volley" }));
             Assert.That(host.StoredNarrationVolume, Is.EqualTo(70));
+            Assert.That(host.StoredHapticsDelivery, Is.Null, "A controller that does not send haptics_delivery leaves it to the Hub.");
             Send(HubSettingsSet(3));
             ExpectStatus("FAILED", "replay");
             Assert.That(host.SettingsStored, Is.EqualTo(1));
@@ -441,6 +444,12 @@ namespace Hapbeat.DemoSwitch.Tests
             Send(HubSettingsSet(4));
             ExpectStatus("ACK", "ok");
             ExpectStatus("FAILED", "launch_failed", "disk full");
+
+            host.Stores = true;
+            Send(HubSettingsSet(5).Replace("]}", "],\"haptics_delivery\":\"fire\"}"));
+            ExpectStatus("ACK", "ok");
+            ExpectStatus("READY", "ok");
+            Assert.That(host.StoredHapticsDelivery, Is.EqualTo(DemoHapticsDelivery.Fire));
         }
 
         [Test]

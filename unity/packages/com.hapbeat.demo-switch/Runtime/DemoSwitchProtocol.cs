@@ -266,7 +266,8 @@ namespace Hapbeat.DemoSwitch
     internal sealed class DemoSwitchHubSettingsCommand
     {
         public DemoSwitchHubSettingsCommand(string controllerId, long sequence, string demoId, bool hapticsUi, bool recenterUi,
-            DemoHandStyle handStyle, int narrationVolume, bool staffWaiting, IReadOnlyList<string> visibleDemos, string auth)
+            DemoHandStyle handStyle, int narrationVolume, bool staffWaiting, IReadOnlyList<string> visibleDemos, string auth,
+            DemoHapticsDelivery? hapticsDelivery = null)
         {
             ControllerId = controllerId;
             Sequence = sequence;
@@ -278,6 +279,7 @@ namespace Hapbeat.DemoSwitch
             StaffWaiting = staffWaiting;
             VisibleDemos = visibleDemos;
             Auth = auth ?? string.Empty;
+            HapticsDelivery = hapticsDelivery;
         }
 
         public string ControllerId { get; }
@@ -292,6 +294,8 @@ namespace Hapbeat.DemoSwitch
         /// <summary>Distinct demo IDs in the order sent.</summary>
         public IReadOnlyList<string> VisibleDemos { get; }
         public string Auth { get; }
+        /// <summary>Optional `haptics_delivery`; null when absent (the Hub keeps its value). Signed last, when present.</summary>
+        public DemoHapticsDelivery? HapticsDelivery { get; }
     }
 
     /// <summary>HUB_START: a Demo Session from 1-32 steps sent by the controller; follows the PRESET_START rules.</summary>
@@ -563,7 +567,8 @@ namespace Hapbeat.DemoSwitch
         private static readonly string[] HubSettingsGetFields = { "version", "type", "controller_id", "nonce", "from", "auth" };
         private static readonly string[] HubSettingsSetFields =
         {
-            "version", "type", "controller_id", "seq", "demo_id", "haptics_ui", "recenter_ui", "hand_style", "narration_volume", "staff_waiting", "visible_demos", "auth"
+            "version", "type", "controller_id", "seq", "demo_id", "haptics_ui", "recenter_ui", "hand_style", "narration_volume", "staff_waiting", "visible_demos",
+            "haptics_delivery", "auth"
         };
         private static readonly string[] HubStartFields = { "version", "type", "controller_id", "seq", "demo_id", "steps", "auth" };
         private static readonly string[] DemoSettingsGetFields = { "version", "type", "controller_id", "nonce", "target", "auth" };
@@ -1150,6 +1155,14 @@ namespace Hapbeat.DemoSwitch
                     visibleDemos.Add(demoToken.Value<string>());
                 }
 
+                DemoHapticsDelivery? hapticsDelivery = null;
+                if (value.ContainsKey("haptics_delivery"))
+                {
+                    if (!TryString(value, "haptics_delivery", out var deliveryText) || !DemoHapticsDeliveries.TryParse(deliveryText, out var delivery))
+                        return new HubSettingsCommandParseResult(null, "HUB_SETTINGS_SET haptics_delivery is invalid.");
+                    hapticsDelivery = delivery;
+                }
+
                 var auth = string.Empty;
                 if (value.TryGetValue("auth", StringComparison.Ordinal, out var token))
                 {
@@ -1158,7 +1171,7 @@ namespace Hapbeat.DemoSwitch
                     if (!IsLowerHexMac(auth)) return new HubSettingsCommandParseResult(null, "HUB_SETTINGS_SET auth is invalid.");
                 }
                 return new HubSettingsCommandParseResult(new DemoSwitchHubSettingsCommand(controllerId, sequence, demoId, hapticsUi, recenterUi,
-                    handStyle, (int)narrationVolume, staffWaiting, visibleDemos, auth), null);
+                    handStyle, (int)narrationVolume, staffWaiting, visibleDemos, auth, hapticsDelivery), null);
             }
             catch (Exception exception) when (exception is JsonException || exception is OverflowException || exception is FormatException)
             {
@@ -1259,7 +1272,8 @@ namespace Hapbeat.DemoSwitch
                 ["group"] = settings.Group,
                 ["demo_count"] = settings.Demos.Count,
                 ["from"] = page.From,
-                ["demos"] = demos
+                ["demos"] = demos,
+                ["haptics_delivery"] = DemoHapticsDeliveries.ToValue(settings.HapticsDelivery)
             };
             if (!string.IsNullOrEmpty(secret)) value["auth"] = ComputeAuth(page, secret);
             return value.ToString(Formatting.None);
@@ -1502,7 +1516,8 @@ namespace Hapbeat.DemoSwitch
                 Field("player", settings.Player.ToString(CultureInfo.InvariantCulture)) +
                 Field("group", settings.Group.ToString(CultureInfo.InvariantCulture)) +
                 Field("demo_count", settings.Demos.Count.ToString(CultureInfo.InvariantCulture)) +
-                Field("from", page.From.ToString(CultureInfo.InvariantCulture)) + Field("demos", CanonicalDemos(page.Demos));
+                Field("from", page.From.ToString(CultureInfo.InvariantCulture)) + Field("demos", CanonicalDemos(page.Demos)) +
+                Field("haptics_delivery", DemoHapticsDeliveries.ToValue(settings.HapticsDelivery));
         }
 
         /// <summary>HUB_SETTINGS_SET / HUB_START use the COMMAND header.</summary>
@@ -1514,7 +1529,8 @@ namespace Hapbeat.DemoSwitch
             Field("hand_style", DemoHandStyles.ToValue(command.HandStyle)) +
             Field("narration_volume", command.NarrationVolume.ToString(CultureInfo.InvariantCulture)) +
             Field("staff_waiting", BooleanText(command.StaffWaiting)) +
-            Field("visible_demos", string.Join("|", command.VisibleDemos));
+            Field("visible_demos", string.Join("|", command.VisibleDemos)) +
+            (command.HapticsDelivery.HasValue ? Field("haptics_delivery", DemoHapticsDeliveries.ToValue(command.HapticsDelivery.Value)) : "");
 
         public static string Canonicalize(DemoSwitchHubStartCommand command) =>
             "HAPBEAT-DEMO-SWITCH/1\nCOMMAND\n" +

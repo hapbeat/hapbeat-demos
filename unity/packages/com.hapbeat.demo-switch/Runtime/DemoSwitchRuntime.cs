@@ -519,7 +519,7 @@ namespace Hapbeat.DemoSwitch
 
             SendStatus(source, new DemoSwitchStatus("ACK", command.ControllerId, command.Sequence, command.DemoId, _settings.CurrentDemoId, "ok", ""));
             if (host.TryStoreSettings(command.HapticsUi, command.RecenterUi, command.HandStyle, command.NarrationVolume, command.StaffWaiting,
-                    command.VisibleDemos, out var error))
+                    command.HapticsDelivery, command.VisibleDemos, out var error))
                 SendStatus(source, new DemoSwitchStatus("READY", command.ControllerId, command.Sequence, command.DemoId, _settings.CurrentDemoId, "ok", ""));
             else SendFailure(source, command.ControllerId, command.Sequence, command.DemoId, "launch_failed", error);
         }

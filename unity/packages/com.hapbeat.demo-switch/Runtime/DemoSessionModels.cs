@@ -77,13 +77,14 @@ namespace Hapbeat.DemoSwitch
         public const string FileName = "hapbeat-demo-session.json";
 
         public DemoSessionDescriptor(string demoId, DemoSessionLabel title, double? minutes, bool supportsHapticsToggle,
-            IReadOnlyList<DemoSessionOption> options)
+            IReadOnlyList<DemoSessionOption> options, bool supportsFireDelivery = false)
         {
             DemoId = demoId;
             Title = title;
             Minutes = minutes;
             SupportsHapticsToggle = supportsHapticsToggle;
             Options = options ?? Array.Empty<DemoSessionOption>();
+            SupportsFireDelivery = supportsFireDelivery;
         }
 
         public string DemoId { get; }
@@ -91,6 +92,8 @@ namespace Hapbeat.DemoSwitch
         public double? Minutes { get; }
         public bool SupportsHapticsToggle { get; }
         public IReadOnlyList<DemoSessionOption> Options { get; }
+        /// <summary>`haptics_delivery` lists `fire`: the demo may receive a `fire` ticket (contracts demo-session.md 触覚の送り方).</summary>
+        public bool SupportsFireDelivery { get; }
 
         public DemoSessionOption FindOption(string id) => Options.FirstOrDefault(o => string.Equals(o.Id, id, StringComparison.Ordinal));
 
@@ -147,7 +150,7 @@ namespace Hapbeat.DemoSwitch
             if (!DemoSessionJson.TryLoad(json, out var root, out error)) return false;
             try
             {
-                if (!DemoSessionJson.OnlyFields(root, "version", "demo_id", "title", "minutes", "supports", "options")) return Fail("Descriptor contains an unknown field.", out error);
+                if (!DemoSessionJson.OnlyFields(root, "version", "demo_id", "title", "minutes", "supports", "options", "haptics_delivery")) return Fail("Descriptor contains an unknown field.", out error);
                 if (!DemoSessionJson.TryVersion(root)) return Fail("version must be 1.", out error);
                 if (!DemoSessionJson.TryString(root, "demo_id", out var demoId) || !DemoSwitchProtocol.IsIdentifier(demoId)) return Fail("demo_id is invalid.", out error);
                 if (!DemoSessionJson.TryLabel(root["title"], out var title)) return Fail("title is invalid.", out error);
@@ -172,7 +175,17 @@ namespace Hapbeat.DemoSwitch
                 foreach (var option in options)
                     if (option.WhenOptionId != null && (option.WhenOptionId == option.Id || options.All(o => o.Id != option.WhenOptionId)))
                         return Fail("Option '" + option.Id + "' has an unresolved when reference.", out error);
-                descriptor = new DemoSessionDescriptor(demoId, title, minutes, hapticsToggle, options);
+                var supportsFire = false;
+                if (root.TryGetValue("haptics_delivery", StringComparison.Ordinal, out var deliveryToken))
+                {
+                    if (!(deliveryToken is JArray deliveries) || deliveries.Count < 1) return Fail("haptics_delivery must be a non-empty array.", out error);
+                    var seen = new HashSet<DemoHapticsDelivery>();
+                    foreach (var item in deliveries)
+                        if (item.Type != JTokenType.String || !DemoHapticsDeliveries.TryParse(item.Value<string>(), out var delivery) || !seen.Add(delivery))
+                            return Fail("haptics_delivery must hold distinct \"stream\" / \"fire\" values.", out error);
+                    supportsFire = seen.Contains(DemoHapticsDelivery.Fire);
+                }
+                descriptor = new DemoSessionDescriptor(demoId, title, minutes, hapticsToggle, options, supportsFire);
                 error = null;
                 return true;
             }
@@ -288,6 +301,29 @@ namespace Hapbeat.DemoSwitch
         }
     }
 
+    /// <summary>
+    /// How a runtime sends its haptics (contracts demo-session.md 触覚の送り方): <see cref="Stream"/> (default) streams every clip;
+    /// <see cref="Fire"/> plays the one-shots stored on the Hapbeat with PLAY and streams the rest.
+    /// </summary>
+    public enum DemoHapticsDelivery { Stream, Fire }
+
+    public static class DemoHapticsDeliveries
+    {
+        public const string Stream = "stream";
+        public const string Fire = "fire";
+
+        public static string ToValue(DemoHapticsDelivery delivery) => delivery == DemoHapticsDelivery.Fire ? Fire : Stream;
+
+        public static bool TryParse(string value, out DemoHapticsDelivery delivery)
+        {
+            delivery = DemoHapticsDelivery.Stream;
+            if (string.Equals(value, Stream, StringComparison.Ordinal)) return true;
+            if (!string.Equals(value, Fire, StringComparison.Ordinal)) return false;
+            delivery = DemoHapticsDelivery.Fire;
+            return true;
+        }
+    }
+
     /// <summary>Immutable session ticket carried between runtimes in the Intent extra.</summary>
     public sealed class DemoSessionTicket
     {
@@ -295,7 +331,8 @@ namespace Hapbeat.DemoSwitch
         public const int MaxSteps = 32;
 
         public DemoSessionTicket(string sessionId, int index, bool hapticsUi, IReadOnlyList<DemoSessionStep> steps, DemoSessionComponent finish,
-            DemoHandStyle? handStyle = null, bool recenterUi = false, int? narrationVolume = null)
+            DemoHandStyle? handStyle = null, bool recenterUi = false, int? narrationVolume = null,
+            DemoHapticsDelivery hapticsDelivery = DemoHapticsDelivery.Stream)
         {
             SessionId = sessionId;
             Index = index;
@@ -305,6 +342,7 @@ namespace Hapbeat.DemoSwitch
             HandStyle = handStyle;
             RecenterUi = recenterUi;
             NarrationVolume = narrationVolume;
+            HapticsDelivery = hapticsDelivery;
         }
 
         public string SessionId { get; }
@@ -318,15 +356,18 @@ namespace Hapbeat.DemoSwitch
         public bool RecenterUi { get; }
         /// <summary>`narration_volume` (0..100 in steps of 10); null when omitted (50, <see cref="DemoNarration"/>).</summary>
         public int? NarrationVolume { get; }
+        /// <summary>`haptics_delivery`; <see cref="DemoHapticsDelivery.Stream"/> when omitted. Written only as `fire`.</summary>
+        public DemoHapticsDelivery HapticsDelivery { get; }
 
         /// <summary>`index == len(steps)`: every step completed; only the finish runtime receives it.</summary>
         public bool IsFinished => Index == Steps.Count;
 
-        public DemoSessionTicket WithIndex(int index, bool hapticsUi) => new DemoSessionTicket(SessionId, index, hapticsUi, Steps, Finish, HandStyle, RecenterUi, NarrationVolume);
-        public DemoSessionTicket WithSession(string sessionId) => new DemoSessionTicket(sessionId, Index, HapticsUi, Steps, Finish, HandStyle, RecenterUi, NarrationVolume);
-        public DemoSessionTicket WithHandStyle(DemoHandStyle? handStyle) => new DemoSessionTicket(SessionId, Index, HapticsUi, Steps, Finish, handStyle, RecenterUi, NarrationVolume);
-        public DemoSessionTicket WithRecenterUi(bool recenterUi) => new DemoSessionTicket(SessionId, Index, HapticsUi, Steps, Finish, HandStyle, recenterUi, NarrationVolume);
-        public DemoSessionTicket WithNarrationVolume(int? narrationVolume) => new DemoSessionTicket(SessionId, Index, HapticsUi, Steps, Finish, HandStyle, RecenterUi, narrationVolume);
+        public DemoSessionTicket WithIndex(int index, bool hapticsUi) => new DemoSessionTicket(SessionId, index, hapticsUi, Steps, Finish, HandStyle, RecenterUi, NarrationVolume, HapticsDelivery);
+        public DemoSessionTicket WithSession(string sessionId) => new DemoSessionTicket(sessionId, Index, HapticsUi, Steps, Finish, HandStyle, RecenterUi, NarrationVolume, HapticsDelivery);
+        public DemoSessionTicket WithHandStyle(DemoHandStyle? handStyle) => new DemoSessionTicket(SessionId, Index, HapticsUi, Steps, Finish, handStyle, RecenterUi, NarrationVolume, HapticsDelivery);
+        public DemoSessionTicket WithRecenterUi(bool recenterUi) => new DemoSessionTicket(SessionId, Index, HapticsUi, Steps, Finish, HandStyle, recenterUi, NarrationVolume, HapticsDelivery);
+        public DemoSessionTicket WithNarrationVolume(int? narrationVolume) => new DemoSessionTicket(SessionId, Index, HapticsUi, Steps, Finish, HandStyle, RecenterUi, narrationVolume, HapticsDelivery);
+        public DemoSessionTicket WithHapticsDelivery(DemoHapticsDelivery hapticsDelivery) => new DemoSessionTicket(SessionId, Index, HapticsUi, Steps, Finish, HandStyle, RecenterUi, NarrationVolume, hapticsDelivery);
 
         public static string NewSessionId()
         {
@@ -364,6 +405,8 @@ namespace Hapbeat.DemoSwitch
             if (HandStyle.HasValue) root["hand_style"] = DemoHandStyles.ToValue(HandStyle.Value);
             if (RecenterUi) root["recenter_ui"] = true;
             if (NarrationVolume.HasValue) root["narration_volume"] = NarrationVolume.Value;
+            // Only `fire` is written: a runtime built before `haptics_delivery` rejects a ticket that carries it.
+            if (HapticsDelivery == DemoHapticsDelivery.Fire) root["haptics_delivery"] = DemoHapticsDeliveries.Fire;
             return root.ToString(Formatting.None);
         }
 
@@ -374,7 +417,7 @@ namespace Hapbeat.DemoSwitch
             if (!DemoSessionJson.TryLoad(json, out var root, out error)) return false;
             try
             {
-                if (!DemoSessionJson.OnlyFields(root, "version", "session_id", "index", "haptics_ui", "steps", "finish", "hand_style", "recenter_ui", "narration_volume")) return Fail("Ticket contains an unknown field.", out error);
+                if (!DemoSessionJson.OnlyFields(root, "version", "session_id", "index", "haptics_ui", "steps", "finish", "hand_style", "recenter_ui", "narration_volume", "haptics_delivery")) return Fail("Ticket contains an unknown field.", out error);
                 if (!DemoSessionJson.TryVersion(root)) return Fail("version must be 1.", out error);
                 if (!DemoSessionJson.TryString(root, "session_id", out var sessionId) || !DemoSessionJson.IsSessionId(sessionId)) return Fail("session_id is invalid.", out error);
                 if (!root.TryGetValue("index", StringComparison.Ordinal, out var indexToken) || indexToken.Type != JTokenType.Integer) return Fail("index must be an integer.", out error);
@@ -406,7 +449,11 @@ namespace Hapbeat.DemoSwitch
                         return Fail("narration_volume must be an integer 0..100 in steps of 10.", out error);
                     narrationVolume = (int)volumeToken.Value<long>();
                 }
-                ticket = new DemoSessionTicket(sessionId, (int)index, hapticsUi, steps, finish, handStyle, recenterUi, narrationVolume);
+                var hapticsDelivery = DemoHapticsDelivery.Stream;
+                if (root.ContainsKey("haptics_delivery")
+                    && (!DemoSessionJson.TryString(root, "haptics_delivery", out var deliveryValue) || !DemoHapticsDeliveries.TryParse(deliveryValue, out hapticsDelivery)))
+                    return Fail("haptics_delivery must be \"stream\" or \"fire\".", out error);
+                ticket = new DemoSessionTicket(sessionId, (int)index, hapticsUi, steps, finish, handStyle, recenterUi, narrationVolume, hapticsDelivery);
                 error = null;
                 return true;
             }

@@ -12,17 +12,19 @@ namespace Hapbeat.DemoSwitch.Tests
         // HMAC vectors of the remote-hub-parity instructions §1 (shared by the Unity, Android and contracts implementations).
         private const string Secret = "test-secret";
 
-        // hapbeat-contracts fixtures/sample-demo-switch-messages.json unsigned_state_extended ... unsigned_hub_start.
+        // hapbeat-contracts fixtures/sample-demo-switch-messages.json unsigned_state_extended ... unsigned_hub_start; HubSettings is
+        // unsigned_hub_settings_delivery (this Hub always sends haptics_delivery), HubSettingsSetDelivery unsigned_hub_settings_set_delivery.
         private const string StateExtended = "{\"version\":1,\"type\":\"STATE\",\"controller_id\":\"remote-pixel\",\"nonce\":\"0123456789abcdef\",\"current_demo_id\":\"handdemo\",\"foreground\":true,\"haptics_on\":true,\"haptics_ui\":false,\"recenter_ui\":false,\"paused\":false,\"step_index\":1,\"step_count\":3,\"device_model\":\"Oculus Quest 3\",\"editor\":false,\"screen\":\"main\",\"hand_style\":\"ghost\"}";
         private const string StatePartial = "{\"version\":1,\"type\":\"STATE\",\"controller_id\":\"remote-pixel\",\"nonce\":\"0123456789abcdef\",\"current_demo_id\":\"handdemo\",\"foreground\":true,\"haptics_on\":true,\"haptics_ui\":false,\"recenter_ui\":false,\"paused\":false,\"step_index\":1,\"step_count\":3,\"screen\":\"completion\"}";
         private const string ControlHandStyleSkin = "{\"version\":1,\"type\":\"CONTROL\",\"controller_id\":\"remote-pixel\",\"seq\":48,\"demo_id\":\"handdemo\",\"action\":\"hand_style_skin\",\"scene_id\":\"\"}";
         private const string HubSettingsGet = "{\"version\":1,\"type\":\"HUB_SETTINGS_GET\",\"controller_id\":\"remote-pixel\",\"nonce\":\"0123456789abcdef\",\"from\":0}";
-        private const string HubSettings = "{\"version\":1,\"type\":\"HUB_SETTINGS\",\"controller_id\":\"remote-pixel\",\"nonce\":\"0123456789abcdef\",\"revision\":3,\"haptics_ui\":false,\"recenter_ui\":true,\"hand_style\":\"ghost\",\"narration_volume\":50,\"staff_waiting\":false,\"player\":1,\"group\":-1,\"demo_count\":2,\"from\":0,\"demos\":[{\"demo_id\":\"volley\",\"title\":\"Volley\",\"visible\":true},{\"demo_id\":\"fps\",\"title\":\"FPS\",\"visible\":false}]}";
+        private const string HubSettings = "{\"version\":1,\"type\":\"HUB_SETTINGS\",\"controller_id\":\"remote-pixel\",\"nonce\":\"0123456789abcdef\",\"revision\":3,\"haptics_ui\":false,\"recenter_ui\":true,\"hand_style\":\"ghost\",\"narration_volume\":50,\"staff_waiting\":false,\"player\":1,\"group\":-1,\"demo_count\":2,\"from\":0,\"demos\":[{\"demo_id\":\"volley\",\"title\":\"Volley\",\"visible\":true},{\"demo_id\":\"fps\",\"title\":\"FPS\",\"visible\":false}],\"haptics_delivery\":\"fire\"}";
         private const string HubSettingsSet = "{\"version\":1,\"type\":\"HUB_SETTINGS_SET\",\"controller_id\":\"remote-pixel\",\"seq\":46,\"demo_id\":\"demo_hub\",\"haptics_ui\":false,\"recenter_ui\":true,\"hand_style\":\"skin\",\"narration_volume\":60,\"staff_waiting\":false,\"visible_demos\":[\"volley\"]}";
+        private const string HubSettingsSetDelivery = "{\"version\":1,\"type\":\"HUB_SETTINGS_SET\",\"controller_id\":\"remote-pixel\",\"seq\":46,\"demo_id\":\"demo_hub\",\"haptics_ui\":false,\"recenter_ui\":true,\"hand_style\":\"skin\",\"narration_volume\":60,\"staff_waiting\":false,\"visible_demos\":[\"volley\"],\"haptics_delivery\":\"fire\"}";
         private const string HubStart = "{\"version\":1,\"type\":\"HUB_START\",\"controller_id\":\"remote-pixel\",\"seq\":47,\"demo_id\":\"demo_hub\",\"steps\":[{\"demo_id\":\"volley\",\"options\":{\"scene\":\"match\"}}]}";
 
         internal static DemoSwitchHubSettings ExampleSettings() => new DemoSwitchHubSettings(3, false, true, DemoHandStyle.Ghost, 50, false, 1, -1,
-            new[] { new DemoSwitchHubDemo("volley", "Volley", true), new DemoSwitchHubDemo("fps", "FPS", false) });
+            new[] { new DemoSwitchHubDemo("volley", "Volley", true), new DemoSwitchHubDemo("fps", "FPS", false) }, DemoHapticsDelivery.Fire);
 
         private static string WithAuth(string json, string auth) => json.Substring(0, json.Length - 1) + ",\"auth\":\"" + auth + "\"}";
 
@@ -123,7 +125,24 @@ namespace Hapbeat.DemoSwitch.Tests
             Assert.That(DemoSwitchProtocol.SerializeHubSettings(request, ExampleSettings(), string.Empty), Is.EqualTo(HubSettings));
             Assert.That(DemoSwitchProtocol.CanonicalDemos(ExampleSettings().Demos), Is.EqualTo("volley;1;6:Volley|fps;0;3:FPS"));
             var signed = JObject.Parse(DemoSwitchProtocol.SerializeHubSettings(request, ExampleSettings(), Secret));
-            Assert.That(signed.Value<string>("auth"), Is.EqualTo("591f3a09b9240691077766f700262badfb2feed1ebaf528698a75db508450179"));
+            Assert.That(signed.Value<string>("auth"), Is.EqualTo("1751d9eb0927b28114724ac823856f0d11d8c37de42015bbe341fcb2f54e5bef"));
+            var page = new DemoSwitchHubSettingsPage("remote-pixel", "0123456789abcdef", ExampleSettings(), 0, ExampleSettings().Demos);
+            Assert.That(DemoSwitchProtocol.Canonicalize(page), Does.EndWith("demos=29:volley;1;6:Volley|fps;0;3:FPS\nhaptics_delivery=4:fire\n"));
+        }
+
+        [Test]
+        public void HubSettingsSetCarriesTheOptionalHapticsDelivery()
+        {
+            var set = DemoSwitchProtocol.ParseHubSettingsSet(HubSettingsSetDelivery);
+            Assert.That(set.Success, Is.True, set.ErrorMessage);
+            Assert.That(set.Command.HapticsDelivery, Is.EqualTo(DemoHapticsDelivery.Fire));
+            Assert.That(DemoSwitchProtocol.Canonicalize(set.Command), Does.EndWith("visible_demos=6:volley\nhaptics_delivery=4:fire\n"));
+            Assert.That(DemoSwitchProtocol.ComputeAuth(set.Command, Secret), Is.EqualTo("fb478babd4fd334fd18045e8e889b8e9c1fd0ed2d03f5e5bcb6f5f3b5a5b6e1b"));
+            var stream = DemoSwitchProtocol.ParseHubSettingsSet(HubSettingsSetDelivery.Replace("\"fire\"", "\"stream\""));
+            Assert.That(stream.Command.HapticsDelivery, Is.EqualTo(DemoHapticsDelivery.Stream));
+            Assert.That(DemoSwitchProtocol.ParseHubSettingsSet(HubSettingsSet).Command.HapticsDelivery, Is.Null, "Absent: the Hub keeps its value.");
+            foreach (var bad in new[] { "\"Fire\"", "\"clip\"", "1", "null" })
+                Assert.That(DemoSwitchProtocol.ParseHubSettingsSet(HubSettingsSetDelivery.Replace("\"fire\"", bad)).Success, Is.False, bad);
         }
 
         [Test]
@@ -273,7 +292,7 @@ namespace Hapbeat.DemoSwitch.Tests
             Assert.That(DemoSwitchHubSettingsGetHandler.Handle(HubSettingsGet, ExampleSettings, Secret, true).ErrorCode, Is.EqualTo("invalid_auth"));
             var signed = DemoSwitchHubSettingsGetHandler.Handle(WithAuth(HubSettingsGet, "de07246f7208dac8a116de59f8b2bf5f5e82135e5e276084a4b99664dc3d197a"),
                 ExampleSettings, Secret, false);
-            Assert.That(JObject.Parse(signed.ResponseJson).Value<string>("auth"), Is.EqualTo("591f3a09b9240691077766f700262badfb2feed1ebaf528698a75db508450179"));
+            Assert.That(JObject.Parse(signed.ResponseJson).Value<string>("auth"), Is.EqualTo("1751d9eb0927b28114724ac823856f0d11d8c37de42015bbe341fcb2f54e5bef"));
         }
     }
 }

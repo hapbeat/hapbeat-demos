@@ -25,8 +25,10 @@ namespace Hapbeat.DemoSwitch
     public sealed class DemoSwitchHubSettings
     {
         public DemoSwitchHubSettings(long revision, bool hapticsUi, bool recenterUi, DemoHandStyle handStyle, int narrationVolume,
-            bool staffWaiting, int player, int group, IReadOnlyList<DemoSwitchHubDemo> demos)
+            bool staffWaiting, int player, int group, IReadOnlyList<DemoSwitchHubDemo> demos,
+            DemoHapticsDelivery hapticsDelivery = DemoHapticsDelivery.Stream)
         {
+            HapticsDelivery = hapticsDelivery;
             Revision = revision;
             HapticsUi = hapticsUi;
             RecenterUi = recenterUi;
@@ -45,6 +47,8 @@ namespace Hapbeat.DemoSwitch
         public DemoHandStyle HandStyle { get; }
         /// <summary>0..100 in steps of 10 (<see cref="DemoNarration.IsValidVolume"/>).</summary>
         public int NarrationVolume { get; }
+        /// <summary>`haptics_delivery` of every launch (contracts demo-session.md 触覚の送り方); always sent in HUB_SETTINGS.</summary>
+        public DemoHapticsDelivery HapticsDelivery { get; }
         public bool StaffWaiting { get; }
         /// <summary>1..99, or -1 when not specified (read only).</summary>
         public int Player { get; }
@@ -114,11 +118,12 @@ namespace Hapbeat.DemoSwitch
         DemoSwitchPresetCheck CheckVisibleDemos(IReadOnlyList<string> demoIds, out string demoId);
 
         /// <summary>
-        /// Stores the five values and the tiles (the listed installed demos shown, the other installed ones hidden, the choice of
-        /// demos that are not installed kept), increasing the revision, and applies them at once; false with the storage error.
+        /// Stores the five values, `haptics_delivery` unless it is null (a controller that does not know it keeps the Hub's value)
+        /// and the tiles (the listed installed demos shown, the other installed ones hidden, the choice of demos that are not
+        /// installed kept), increasing the revision, and applies them at once; false with the storage error.
         /// </summary>
         bool TryStoreSettings(bool hapticsUi, bool recenterUi, DemoHandStyle handStyle, int narrationVolume, bool staffWaiting,
-            IReadOnlyList<string> visibleDemos, out string error);
+            DemoHapticsDelivery? hapticsDelivery, IReadOnlyList<string> visibleDemos, out string error);
 
         /// <summary>DEMO_SETTINGS: the per-demo settings of <paramref name="demoId"/> (not installed: `installed` false, no settings).</summary>
         DemoSwitchDemoSettings ReadDemoSettings(string demoId);
