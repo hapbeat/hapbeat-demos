@@ -1,5 +1,6 @@
 package com.hapbeat.demoremote.data
 
+import com.hapbeat.demoremote.DemoCatalog
 import com.hapbeat.demoremote.protocol.AuthConfig
 import com.hapbeat.demoremote.protocol.DemoSwitchMessage
 import com.hapbeat.demoremote.protocol.DemoSwitchProtocol
@@ -92,6 +93,45 @@ object HubSettingsAccess {
         controllerId, DemoSwitchProtocol.MAX_SEQ, settings.hapticsUi, settings.recenterUi, settings.handStyle,
         settings.narrationVolume, settings.staffWaiting, visibleDemos(settings.demos), WORST_CASE_AUTH, settings.hapticsDelivery,
     ).toByteArray(Charsets.UTF_8).size
+
+    /**
+     * The values of the HUB_SETTINGS_SET [sent] that the Hub does not hold in [read] (the settings read again after READY),
+     * as Japanese names; empty when the Hub holds all of them. The haptics delivery counts only when it was sent.
+     */
+    fun mismatch(sent: HubSettingsSnapshot, read: HubSettingsSnapshot): List<String> = buildList {
+        if (read.hapticsUi != sent.hapticsUi) add("触覚ボタン")
+        if (read.recenterUi != sent.recenterUi) add("視線リセットボタン")
+        if (read.handStyle != sent.handStyle) add("手の見た目")
+        if (read.narrationVolume != sent.narrationVolume) add("ナレーション音量")
+        if (sent.hapticsDelivery != null && read.hapticsDelivery != sent.hapticsDelivery) add("触覚の送り方")
+        if (read.staffWaiting != sent.staffWaiting) add("スタッフ待機モード")
+        if (visibleDemos(read.demos) != visibleDemos(sent.demos)) add("トップに出すデモ")
+    }
+
+    /** "本体保存（FIRE）" / "ストリーム" for a `haptics_delivery` value; null for a Hub without it. */
+    fun deliveryText(value: String?): String? = when (value) {
+        DemoSwitchProtocol.HAPTICS_DELIVERY_FIRE -> "本体保存（FIRE）"
+        DemoSwitchProtocol.HAPTICS_DELIVERY_STREAM -> "ストリーム"
+        else -> null
+    }
+
+    /**
+     * The status line of the haptics delivery, always named as a setting (STATE does not carry the value a demo received):
+     * MORPH in front ([frontDemoId]) uses its own per-demo `haptics_mode` ([morphOnHub]: the Hub's stored MORPH settings, null
+     * while not read; a missing key is the descriptor default), any other demo the Hub's setting ([hub], null while not read).
+     */
+    fun deliveryStatus(frontDemoId: String?, hub: HubSettingsSnapshot?, morphOnHub: Map<String, String>?): String {
+        if (frontDemoId == DemoCatalog.MORPH_ID) {
+            val option = DemoCatalog.optionsFor(DemoCatalog.MORPH_ID).first { it.id == MORPH_HAPTICS_MODE }
+            if (morphOnHub == null) return "MORPH の触覚の方式（デモの設定）: 未取得"
+            val value = morphOnHub[option.id] ?: option.default
+            return "MORPH の触覚の方式（デモの設定）: ${option.values.firstOrNull { it.value == value }?.label ?: value}"
+        }
+        if (hub == null) return "触覚の送り方（Hub の設定）: 未取得"
+        return "触覚の送り方（Hub の設定）: ${deliveryText(hub.hapticsDelivery) ?: "この Hub は未対応"}"
+    }
+
+    private const val MORPH_HAPTICS_MODE = "haptics_mode"
 
     /** "プレイヤー 1・グループ 指定なし" for the device address read by the Hub. */
     fun addressText(player: Int, group: Int): String {

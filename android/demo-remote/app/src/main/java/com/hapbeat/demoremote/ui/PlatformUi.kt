@@ -50,7 +50,7 @@ fun PlatformMirrorVideo(vm: RemoteViewModel, modifier: Modifier) {
 @Composable
 fun PlatformMirrorHeaderExtras(vm: RemoteViewModel) = Unit
 
-/** The free half of the row under 「Hub の設定」. */
+/** A platform action in its own full-width row under the HMD status (nothing on this platform takes space). */
 @Composable
 fun PlatformMainActionSlot(vm: RemoteViewModel, onOpen: () -> Unit, modifier: Modifier) = Spacer(modifier)
 

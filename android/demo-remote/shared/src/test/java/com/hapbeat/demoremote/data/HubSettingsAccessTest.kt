@@ -140,4 +140,32 @@ class HubSettingsAccessTest {
         // The Hub names an installed demo unknown to this app in its FAILED message.
         assertEquals("Glove Ball が HMD にインストールされていません", HubPresets.failureText("not_allowed", "gloveball", hub))
     }
+
+    // ---- confirming a save, the delivery line ----
+
+    private val saved = HubSettingsSnapshot(4, false, true, "ghost", 50, false, 1, -1, demos("volley", "fps"), DemoSwitchProtocol.HAPTICS_DELIVERY_FIRE)
+
+    @Test
+    fun aSaveIsConfirmedOnlyWhenTheHubHoldsEveryValue() {
+        assertEquals(emptyList<String>(), HubSettingsAccess.mismatch(saved, saved.copy(revision = 5)))
+        // The Hub still streams: the FIRE save did not reach it.
+        assertEquals(listOf("触覚の送り方"), HubSettingsAccess.mismatch(saved, saved.copy(hapticsDelivery = DemoSwitchProtocol.HAPTICS_DELIVERY_STREAM)))
+        assertEquals(
+            listOf("手の見た目", "トップに出すデモ"),
+            HubSettingsAccess.mismatch(saved, saved.copy(handStyle = "skin", demos = saved.demos.map { it.copy(visible = it.demoId == "fps") })),
+        )
+        // Not sent (a Hub without the setting): not compared.
+        assertEquals(emptyList<String>(), HubSettingsAccess.mismatch(saved.copy(hapticsDelivery = null), saved.copy(hapticsDelivery = null)))
+    }
+
+    @Test
+    fun theDeliveryLineNamesItsSettingAndNeverGuesses() {
+        assertEquals("触覚の送り方（Hub の設定）: 未取得", HubSettingsAccess.deliveryStatus("boxing", null, null))
+        assertEquals("触覚の送り方（Hub の設定）: 本体保存（FIRE）", HubSettingsAccess.deliveryStatus("boxing", saved, null))
+        assertEquals("触覚の送り方（Hub の設定）: この Hub は未対応", HubSettingsAccess.deliveryStatus("demo_hub", saved.copy(hapticsDelivery = null), null))
+        // MORPH uses its own per-demo setting, not the Hub's delivery.
+        assertEquals("MORPH の触覚の方式（デモの設定）: 未取得", HubSettingsAccess.deliveryStatus(DemoCatalog.MORPH_ID, saved, null))
+        assertEquals("MORPH の触覚の方式（デモの設定）: ストリーム（ステムの音）", HubSettingsAccess.deliveryStatus(DemoCatalog.MORPH_ID, saved, emptyMap()))
+        assertEquals("MORPH の触覚の方式（デモの設定）: FIRE（Kit の打撃）", HubSettingsAccess.deliveryStatus(DemoCatalog.MORPH_ID, saved, mapOf("haptics_mode" to "fire")))
+    }
 }

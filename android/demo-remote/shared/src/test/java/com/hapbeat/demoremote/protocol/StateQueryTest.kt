@@ -133,6 +133,13 @@ class StateQueryTest {
     }
 
     @Test
+    fun startingThroughTheHubStopsMorph() {
+        // MORPH left in the background kept UDP 7710, so neither the Hub nor the next demo could bind it.
+        assertTrue(DemoCatalog.stopOtherDemosCommand(DemoCatalog.HUB_PACKAGE).contains(DemoCatalog.MORPH_PACKAGE))
+        assertFalse(DemoCatalog.stopOtherDemosCommand(DemoCatalog.MORPH_PACKAGE).contains(DemoCatalog.MORPH_PACKAGE))
+    }
+
+    @Test
     fun shellQuoteEscapesSingleQuotes() {
         assertEquals("""'a'\''b'""", DemoCatalog.shellQuote("a'b"))
         assertEquals("'{}'", DemoCatalog.shellQuote("{}"))

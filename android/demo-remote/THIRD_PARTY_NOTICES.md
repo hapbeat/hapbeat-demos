@@ -12,6 +12,12 @@ Hapbeat Demo Remote のソースは hapbeat-demos repo の MIT ライセンス�
 | [AndroidX / Jetpack Compose](https://developer.android.com/jetpack/androidx) | The Android Open Source Project | Apache-2.0 | UI |
 | [Kotlin](https://github.com/JetBrains/kotlin) / [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines) | JetBrains s.r.o. and contributors | Apache-2.0 | 言語ランタイム |
 
+## 画像
+
+| 画像 | 出どころ | 権利 |
+|---|---|---|
+| MORPH のボタンのサムネイル（`shared/src/main/assets/thumbs/morph.webp`） | Hapbeat が MORPH のプロジェクトを描画して撮った静止画を縮小したもの | 画面の中身は原作者の作品。(m)ORPH Mixed © Speed of Dark Studios (Kasson Crooker) |
+
 ## Windows 版
 
 上のうち QR 読み取り（zxing）以外を含み、次を加える。全文はアプリ内「設定 → ライセンス」と `desktop/src/main/resources/licenses/`。

@@ -71,7 +71,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.delay
 
 /**
- * [tab]: the selected tab (起動 / 切替 / 操作 / デモ), kept by the caller so that it survives opening another screen.
+ * [tab]: the selected tab (起動 / 状態 / 操作 / デモ), kept by the caller so that it survives opening another screen.
  * [onOpenDemoSettings]: a tile of the デモ tab opens that demo's per-demo settings.
  */
 @Composable
@@ -89,7 +89,7 @@ fun RemoteScreen(
             if (wide) {
                 Row(Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1.5f).fillMaxHeight()) {
-                        MirrorHeader(vm)
+                        MirrorHeader(vm, onOpenHubSettings)
                         if (vm.mirrorEnabled) MirrorPane(vm, Modifier.fillMaxWidth().weight(1f))
                     }
                     Column(
@@ -102,7 +102,7 @@ fun RemoteScreen(
                 }
             } else {
                 Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-                    MirrorHeader(vm)
+                    MirrorHeader(vm, onOpenHubSettings)
                     // ON opens the pane, OFF closes it: no separate collapse button.
                     if (vm.mirrorEnabled) MirrorPane(vm, Modifier.fillMaxWidth().height(mirrorHeight))
                     Column(
@@ -123,41 +123,19 @@ private fun ActionsAndLog(
     vm: RemoteViewModel, onEditPreset: (Int) -> Unit, onOpenHubSettings: () -> Unit, tab: Int, onTab: (Int) -> Unit,
     onOpenDemoSettings: (String) -> Unit, onOpenPlatformExtra: () -> Unit,
 ) {
-    val quest = vm.selectedQuest
-    val hubInstalled = quest?.installed?.contains(DemoCatalog.hub.packageName) != false
-    // The two most urgent actions stay one tap away: back to the Hub, and pause (shared pause panel).
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ActionButton(
-            "Hub を開く",
-            enabled = quest?.adb == AdbState.CONNECTED && hubInstalled,
-            modifier = Modifier.weight(1f).height(64.dp),
-        ) { vm.launchApp(DemoCatalog.hub) }
-        ActionButton(
-            "メニューを開く",
-            enabled = vm.demoSwitchBlockReason == null,
-            modifier = Modifier.weight(1f).height(64.dp),
-        ) { vm.sendControl(ControlCatalog.menuOpen) }
-    }
-    // The Hub's own settings (launch defaults, tiles, the HMD's Hapbeat address, 触覚テスト) right under 「Hub を開く」.
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ActionButton(
-            "Hub の設定",
-            enabled = quest != null,
-            modifier = Modifier.weight(1f).height(48.dp),
-            outlined = true,
-        ) { onOpenHubSettings() }
-        PlatformMainActionSlot(vm, onOpenPlatformExtra, Modifier.weight(1f).height(48.dp))
-    }
+    // 「Hub を開く」「メニューを開く」「Hub の設定」 are in the header above the mirror; a platform's own action (the PC's
+    // install screen) keeps a full-width row here (nothing on a phone).
+    PlatformMainActionSlot(vm, onOpenPlatformExtra, Modifier.fillMaxWidth())
     NoticeArea(vm)
     TabRow(selectedTabIndex = tab) {
-        listOf("起動", "切替", "操作", "デモ").forEachIndexed { i, title ->
+        listOf("起動", "状態", "操作", "デモ").forEachIndexed { i, title ->
             Tab(selected = tab == i, onClick = { onTab(i) }, text = { Text(title) })
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when (tab) {
             0 -> SessionTab(vm, onEditPreset, onOpenHubSettings)
-            1 -> SwitchTab(vm)
+            1 -> StatusTab(vm)
             2 -> ControlTab(vm)
             else -> DemoTab(vm, onOpenDemoSettings)
         }
@@ -260,6 +238,8 @@ private fun QuestStatus(vm: RemoteViewModel, quest: QuestState?) {
                 marks()
             }
         }
+        // Fixed line: stream or FIRE, named as the setting it comes from (STATE does not carry what the demo received).
+        Text(vm.deliveryStatusText, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         // Read-only state from adb (developer mode / adb / uptime / build); one fixed line.
         Text(
             quest.info.ifEmpty { "-" },
@@ -366,18 +346,64 @@ private fun NoticeArea(vm: RemoteViewModel) {
     }
 }
 
+/**
+ * The selected HMD's state in one place: connection, the Hub, the demo in front and its session, haptics (output, the
+ * delivery setting), hands, the Hapbeat address and why Demo Switch does not answer (UDP 7710). One fixed line per row.
+ */
 @Composable
-private fun SwitchTab(vm: RemoteViewModel) {
-    val enabled = vm.demoSwitchBlockReason == null
-    val current = vm.selectedQuest?.lastDemoId
+private fun StatusTab(vm: RemoteViewModel) {
+    val quest = vm.selectedQuest
+    if (quest == null) {
+        Text("宛先の Quest を上の一覧から選んでください", style = MaterialTheme.typography.bodyMedium)
+        return
+    }
+    val state = quest.remoteState
+    val adb = quest.adb == AdbState.CONNECTED
+    val hubInstalled = quest.installed?.contains(DemoCatalog.HUB_PACKAGE)
+    val onOff = { v: Boolean -> if (v) "ON" else "OFF" }
+    val rows = listOf(
+        "Quest" to "${quest.label}  ${quest.ip}${if (quest.model.isNotEmpty()) "  (${quest.model})" else ""}",
+        "接続" to "デモ応答 ${mark(quest.respondedLastRound)}　adb ${if (adb) "○" else "×"}　電池 ${quest.battery?.let { "$it%" } ?: "--%"}　" +
+            "境界 ${QuestBoundary.label(if (adb) quest.boundary else BoundaryState.UNKNOWN)}",
+        "Hub" to when {
+            hubInstalled == false -> "この Quest に入っていません"
+            vm.selectedHubSettings == null -> "設定は未取得（Hub を開くと読み込みます）"
+            else -> "設定を読み込み済み${vm.hubSettingsStatus.takeIf { it.startsWith("読み込み ") }?.let { "（${it.removePrefix("読み込み ")}）" } ?: ""}"
+        },
+        "前面" to if (quest.lastDemoId.isEmpty()) "-" else DemoCatalog.labelFor(quest.lastDemoId, vm.selectedHubDemos) + when {
+            state == null -> ""
+            !state.foreground -> "（非前面: メニュー・一時停止・境界設定など）"
+            state.screen == "manage" -> "（管理画面）"
+            state.screen == "completion" -> "（終了画面）"
+            state.paused -> "（一時停止中）"
+            else -> ""
+        },
+        "セッション" to when {
+            state == null -> "不明（状態問い合わせに応答なし）"
+            state.stepCount > 0 -> "${state.stepIndex + 1} / ${state.stepCount} 本目"
+            else -> "セッション外"
+        },
+        "触覚" to (state?.let { "出力 ${onOff(it.hapticsOn)}　触覚ボタン ${if (it.hapticsUi) "表示" else "非表示"}　リセットボタン ${if (it.recenterUi) "表示" else "非表示"}" }
+            ?: "不明（状態問い合わせに応答なし）"),
+        "送り方" to vm.deliveryStatusText,
+        "手の見た目" to when (state?.handStyle) { "ghost" -> "ゴースト"; "skin" -> "肌"; null -> "-"; else -> state.handStyle },
+        "Hapbeat 宛先" to if (adb) DeviceAddressFile.groupStatus(quest.address) else "adb 未接続のため不明",
+        "UDP 7710" to vm.portStatus.first.ifEmpty { if (quest.respondedLastRound == true) "デモが応答しています" else "-" },
+    )
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp)) {
+        rows.forEach { (label, value) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                Text(label, Modifier.width(112.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
     Text(
-        "前面のデモに次のデモへの切替を頼みます（前面に Demo Switch 対応デモが必要）。Hub のチュートリアル付きセッションにはなりません",
+        "送り方は設定の値です（デモが実際に受け取った値は、状態問い合わせに含まれないため出せません）。" +
+            "本体保存は haptics_delivery に対応したデモだけ（MORPH はデモの設定の「触覚の方式」）",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    ButtonGrid(DemoCatalog.apps, columns = 3) { app, modifier ->
-        DemoTile(app, enabled = enabled && app.demoId != current, modifier = modifier) { vm.sendSwitch(app.demoId) }
-    }
 }
 
 @Composable
@@ -785,26 +811,41 @@ private fun LogRow(entry: LogEntry) {
 
 // ---- mirror ---------------------------------------------------------------------------------
 
+/**
+ * The header above the mirror: the three actions used most during a demo (back to the Hub, the shared pause, the Hub's
+ * settings) stay one tap away whatever tab is open, then the mirror switch. Under it, the mirror route and its retry.
+ */
 @Composable
-private fun MirrorHeader(vm: RemoteViewModel) {
+private fun MirrorHeader(vm: RemoteViewModel, onOpenHubSettings: () -> Unit) {
     Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("画面ミラー", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            // Fixed width whether or not the retry button is shown.
-            Box(Modifier.width(88.dp)) {
-                if (vm.mirrorEnabled && vm.mirrorStatus.startsWith("ミラーエラー")) TextButton(onClick = vm::retryMirror) { Text("再試行") }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            ActionButton("Hub を開く", enabled = vm.openHubBlockReason == null, modifier = Modifier.weight(1f), compact = true) { vm.openHub() }
+            ActionButton(
+                "メニューを開く", enabled = vm.demoSwitchBlockReason == null, modifier = Modifier.weight(1f), compact = true,
+            ) { vm.sendControl(ControlCatalog.menuOpen) }
+            ActionButton(
+                "Hub の設定", enabled = vm.selectedQuest != null, modifier = Modifier.weight(1f), outlined = true, compact = true,
+            ) { onOpenHubSettings() }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("ミラー", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Switch(checked = vm.mirrorEnabled, onCheckedChange = vm::changeMirrorEnabled)
             }
-            Switch(checked = vm.mirrorEnabled, onCheckedChange = vm::changeMirrorEnabled)
         }
-        // Keeps its line while the text changes.
+        // Keeps its line while the text changes; the retry button has a fixed width whether or not it is shown.
         if (vm.mirrorEnabled) {
-            Text(
-                vm.mirrorRouteText.ifEmpty { " " },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    vm.mirrorRouteText.ifEmpty { " " },
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Box(Modifier.width(88.dp)) {
+                    if (vm.mirrorStatus.startsWith("ミラーエラー")) TextButton(onClick = vm::retryMirror) { Text("再試行") }
+                }
+            }
         }
         PlatformMirrorHeaderExtras(vm)
     }

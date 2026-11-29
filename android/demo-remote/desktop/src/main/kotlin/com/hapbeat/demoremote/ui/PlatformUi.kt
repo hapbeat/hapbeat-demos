@@ -38,7 +38,7 @@ fun PlatformMirrorVideo(vm: RemoteViewModel, modifier: Modifier) {
 @Composable
 fun PlatformMirrorHeaderExtras(vm: RemoteViewModel) = MirrorFullScreenControls(vm)
 
-/** The free half of the row under 「Hub の設定」. */
+/** A platform action in its own full-width row under the HMD status: the install screen. */
 @Composable
 fun PlatformMainActionSlot(vm: RemoteViewModel, onOpen: () -> Unit, modifier: Modifier) =
     ActionButton("Quest へのインストール", enabled = true, modifier = modifier, outlined = true, onClick = onOpen)

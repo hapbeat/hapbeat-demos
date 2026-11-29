@@ -33,6 +33,8 @@ object DemoCatalog {
     const val HUB_ID = "demo_hub"
     const val VOLLEY_ID = "volley"
     const val ENERGY_DUEL_ID = "energy-duel"
+    const val MORPH_ID = "morph"
+    const val MORPH_PACKAGE = "com.SpeedOfDarkMusic.morphmr"
 
     // Descriptor options copied from each demo's hapbeat-demo-session.json (Unity: Assets/StreamingAssets,
     // Unreal: Config/HapbeatDemoSession). Update together with the descriptor.
@@ -57,6 +59,25 @@ object DemoCatalog {
         DemoOption("haptics_db", "触覚の強さ", "3", listOf(OptionValue("0", "0 dB"), OptionValue("3", "-3 dB"), OptionValue("6", "-6 dB"), OptionValue("9", "-9 dB"), OptionValue("12", "-12 dB"), OptionValue("15", "-15 dB"), OptionValue("18", "-18 dB"), OptionValue("24", "-24 dB")),
             device = true),
     )
+    // MORPH: its music haptics (stream / fire / off) is its own device option, not the Hub's haptics delivery.
+    private val MORPH_OPTIONS = listOf(
+        DemoOption("experience", "体験の内容", "tutorial", listOf(OptionValue("tutorial", "チュートリアル"), OptionValue("free", "自由に遊ぶ"))),
+        DemoOption("song", "曲", "menu", listOf(OptionValue("menu", "メニューで選ぶ"), OptionValue("dispak", "DISPAK"), OptionValue("kodomo", "KODOMO")),
+            whenValues = mapOf("experience" to setOf("free"))),
+        DemoOption("duration", "体験の長さ", "5", listOf(OptionValue("3", "3分"), OptionValue("5", "5分"), OptionValue("10", "10分"), OptionValue("none", "区切らない")),
+            whenValues = mapOf("experience" to setOf("free"))),
+        DemoOption("haptics_mode", "触覚の方式", "stream", listOf(
+            OptionValue("stream", "ストリーム（ステムの音）"), OptionValue("fire", "FIRE（Kit の打撃）"), OptionValue("off", "音楽の触覚なし"),
+        ), device = true),
+        DemoOption("haptics_db", "触覚の強さ", "6", listOf(OptionValue("0", "0 dB"), OptionValue("3", "-3 dB"), OptionValue("6", "-6 dB"), OptionValue("9", "-9 dB"), OptionValue("12", "-12 dB"), OptionValue("18", "-18 dB"), OptionValue("24", "-24 dB")),
+            device = true),
+        DemoOption("haptics_offset", "触覚のタイミング", "0", listOf(
+            OptionValue("early40", "40 ms 早く"), OptionValue("early20", "20 ms 早く"), OptionValue("0", "そのまま"), OptionValue("late20", "20 ms 遅く"),
+            OptionValue("late40", "40 ms 遅く"), OptionValue("late60", "60 ms 遅く"), OptionValue("late80", "80 ms 遅く"),
+        ), device = true),
+        DemoOption("wrist_haptics", "手首の触覚", "on", listOf(OptionValue("on", "あり"), OptionValue("off", "なし")), device = true),
+        DemoOption("interactions", "操作の触覚", "on", listOf(OptionValue("on", "あり"), OptionValue("off", "なし")), device = true),
+    )
 
     val apps: List<DemoApp> = listOf(
         DemoApp(HUB_ID, "Demo Hub", HUB_PACKAGE),
@@ -67,6 +88,7 @@ object DemoCatalog {
         DemoApp("safety-mill", "Safety Mill", "com.hapbeat.safetymill", thumbnail = "thumbs/safety-mill.webp"),
         DemoApp(ENERGY_DUEL_ID, "Energy Duel", "jp.hapbeat.energyduel", ENERGY_DUEL_OPTIONS, thumbnail = "thumbs/energy-duel.webp"),
         DemoApp("fps", "FPS", "com.hapbeat.fpsdemo", thumbnail = "thumbs/fps.webp"),
+        DemoApp(MORPH_ID, "MORPH", MORPH_PACKAGE, MORPH_OPTIONS, thumbnail = "thumbs/morph.webp"),
     )
 
     val hub: DemoApp get() = apps.first { it.demoId == HUB_ID }

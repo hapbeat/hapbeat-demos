@@ -287,6 +287,12 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
     /** The phone's copy of [demoId]'s per-demo settings on the selected HMD's Hub, or null (Hub not known or never read). */
     fun demoSettingsEntry(demoId: String): DemoSettingsEntry? = selectedHubId?.let { DemoSettingsStore.entry(demoSettingsBook, it, demoId) }
 
+    /** The selected HMD's haptics delivery as a setting (Hub's, or MORPH's own in front); "未取得" until read. */
+    val deliveryStatusText: String
+        get() = HubSettingsAccess.deliveryStatus(
+            selectedQuest?.lastDemoId, selectedHubSettings, demoSettingsEntry(DemoCatalog.MORPH_ID)?.hub,
+        )
+
     /** Per-demo changes saved on the phone for the selected HMD's Hub that it does not have yet. */
     val selectedUnwrittenDemoSettings: List<UnwrittenDemoSettings>
         get() = selectedHubId?.let { DemoSettingsStore.unwritten(demoSettingsBook, it) } ?: emptyList()
@@ -1785,8 +1791,9 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
     }
 
     /**
-     * The Hub settings screen's 保存: HUB_SETTINGS_SET with all four values and the tiles of [settings] to the selected
-     * HMD's Hub (checked like PRESET_SET, foreground confirmed with a DISCOVER), then reads the settings again.
+     * The Hub settings screen's 保存: HUB_SETTINGS_SET with all values and the tiles of [settings] to the selected
+     * HMD's Hub (checked like PRESET_SET, foreground confirmed with a DISCOVER). After READY the settings are read
+     * again; "保存しました" only when the Hub holds every value sent ([confirmHubSettings]).
      */
     fun saveHubSettings(settings: HubSettingsSnapshot) {
         val quest = selectedQuest ?: return
@@ -1796,12 +1803,31 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
         scope.launch {
             try {
                 val (text, state) = writeHubSettings(quest, settings)
-                hubSettingsSaveStatus = text to state
-                if (state == LogState.READY && selectedIp == quest.ip) readHubSettings()
+                hubSettingsSaveStatus = if (state == LogState.READY) confirmHubSettings(quest, settings) else text to state
             } finally {
                 hubSettingsSaving = false
             }
         }
+    }
+
+    /** Reads [quest]'s Hub settings after a READY and compares them with [sent]; the result line of the save. */
+    private suspend fun confirmHubSettings(quest: QuestState, sent: HubSettingsSnapshot): Pair<String, LogState> {
+        hubSettingsSaveStatus = "Hub が保存しました。読み直して確かめています…" to LogState.ACK
+        hubSettingsJob?.cancel()
+        val result = HubSettingsAccess.read { from -> fetchHubSettingsPage(quest.ip, from) }
+        if (result !is HubSettingsRead.Read) {
+            addLog(quest.label, "Hub の設定の確認", null, LogState.NO_RESPONSE, "読み直せませんでした")
+            return "Hub は保存を返しましたが、読み直せませんでした（「再読込」で確かめてください）" to LogState.NO_RESPONSE
+        }
+        hubSettings[quest.ip] = result.settings
+        if (selectedIp == quest.ip) hubSettingsStatus = "読み込み ${timeFormat.format(Date())}"
+        val differ = HubSettingsAccess.mismatch(sent, result.settings)
+        if (differ.isNotEmpty()) {
+            val reason = "Hub の値が保存した値と違います（${differ.joinToString("・")}）"
+            addLog(quest.label, "Hub の設定の確認", null, LogState.FAILED, reason)
+            return reason to LogState.FAILED
+        }
+        return "保存しました（Hub で確認済み ${timeFormat.format(Date())}）" to LogState.READY
     }
 
     private suspend fun writeHubSettings(quest: QuestState, settings: HubSettingsSnapshot): Pair<String, LogState> {
@@ -2213,6 +2239,25 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
             }
         }
     }
+
+    /**
+     * 「ハブを開く」: over adb when connected (it also stops the other demos, freeing UDP 7710); without adb a SWITCH to the
+     * Hub asks the demo in front to hand over (Demo Switch only).
+     */
+    fun openHub() {
+        val quest = selectedQuest ?: return
+        if (quest.adb == AdbState.CONNECTED && quest.installed?.contains(DemoCatalog.HUB_PACKAGE) != false) launchApp(DemoCatalog.hub)
+        else sendSwitch(DemoCatalog.HUB_ID)
+    }
+
+    /** Why 「ハブを開く」 cannot be used now, or null: adb, else a demo in front that answers Demo Switch. */
+    val openHubBlockReason: String?
+        get() {
+            val quest = selectedQuest ?: return "宛先の Quest を選んでください"
+            if (quest.adb == AdbState.CONNECTED && quest.installed?.contains(DemoCatalog.HUB_PACKAGE) != false) return null
+            demoSwitchBlockReason?.let { return it }
+            return if (quest.lastDemoId.isEmpty()) "adb 未接続で、デモも応答しません" else null
+        }
 
     /** Starts [app] through adb (fixed package table only). */
     fun launchApp(app: DemoApp) {

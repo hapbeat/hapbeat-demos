@@ -2,11 +2,13 @@ package com.hapbeat.demoremote.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -34,15 +36,25 @@ val ButtonMinHeight = 56.dp
 /** Grids of buttons read better as tiles than as rows of capsules. */
 internal val ButtonShape = RoundedCornerShape(6.dp)
 
+/** [compact]: narrow padding and a smaller label in up to two lines, for several buttons side by side in a phone's header. */
 @Composable
-fun ActionButton(text: String, enabled: Boolean, modifier: Modifier = Modifier, outlined: Boolean = false, onClick: () -> Unit) {
+fun ActionButton(
+    text: String, enabled: Boolean, modifier: Modifier = Modifier, outlined: Boolean = false, compact: Boolean = false, onClick: () -> Unit,
+) {
     val m = modifier.heightIn(min = ButtonMinHeight)
+    val padding = if (compact) CompactPadding else ButtonDefaults.ContentPadding
+    val label: @Composable () -> Unit = {
+        if (compact) Text(text, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, maxLines = 2)
+        else Text(text, textAlign = TextAlign.Center)
+    }
     if (outlined) {
-        OutlinedButton(onClick = onClick, enabled = enabled, modifier = m, shape = ButtonShape) { Text(text, textAlign = TextAlign.Center) }
+        OutlinedButton(onClick = onClick, enabled = enabled, modifier = m, shape = ButtonShape, contentPadding = padding) { label() }
     } else {
-        Button(onClick = onClick, enabled = enabled, modifier = m, shape = ButtonShape) { Text(text, textAlign = TextAlign.Center) }
+        Button(onClick = onClick, enabled = enabled, modifier = m, shape = ButtonShape, contentPadding = padding) { label() }
     }
 }
+
+private val CompactPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
 
 /** Lays out [items] in rows of [columns] equally wide cells. */
 @Composable

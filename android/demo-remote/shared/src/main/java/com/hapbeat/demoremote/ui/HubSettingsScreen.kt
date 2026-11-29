@@ -1,6 +1,7 @@
 package com.hapbeat.demoremote.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,7 +11,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -42,8 +45,8 @@ import com.hapbeat.demoremote.protocol.DemoSwitchProtocol
 /**
  * The selected HMD's Hub-wide settings (what the Hub's manage screen offers besides the presets): the in-view button
  * defaults, the hand look, the narration volume, the haptics delivery, staff waiting mode and the demo tiles of the top screen. Starts from the settings last read;
- * 保存 sends all of them with HUB_SETTINGS_SET and reads them again. The device address goes to the demos' files over adb
- * ([DeviceAddressSection]).
+ * 「Hub に保存」 (right under them) sends all of them with HUB_SETTINGS_SET and reads them again to confirm. Below a divider,
+ * apart from that save: the device address, written to the demos' files over adb ([DeviceAddressSection]), and 触覚テスト.
  */
 @Composable
 fun HubSettingsScreen(vm: RemoteViewModel, onDone: () -> Unit) {
@@ -62,8 +65,8 @@ fun HubSettingsScreen(vm: RemoteViewModel, onDone: () -> Unit) {
         hapticsDelivery = hapticsDelivery,
         demos = read.demos.map { it.copy(visible = it.demoId in visible) },
     )
-    // A change after a save makes its result stale.
-    LaunchedEffect(draft) { if (!vm.hubSettingsSaving) vm.clearHubSettingsSaveStatus() }
+    // A change after a save makes its result stale (the read after a save gives a draft equal to it: the result stays).
+    LaunchedEffect(draft) { if (!vm.hubSettingsSaving && draft != read) vm.clearHubSettingsSaveStatus() }
     LaunchedEffect(Unit) {
         vm.clearHubHapticsTestStatus()
         // The reasons below come from the last STATE: ask for a fresh one now.
@@ -74,13 +77,28 @@ fun HubSettingsScreen(vm: RemoteViewModel, onDone: () -> Unit) {
     val block = vm.hubPresetBlockReason
     val problem = draft?.let { HubSettingsAccess.problem(vm.controllerId, it) }
     val canEdit = read != null
+    // The draft lives only on this screen: leaving with changes asks first, so an unsaved FIRE is not lost silently.
+    val unsaved = draft != null && draft != read
+    var confirmLeave by remember { mutableStateOf(false) }
+    val leave = { if (unsaved && !vm.hubSettingsSaving) confirmLeave = true else onDone() }
+    // The system back as well (registered after the app's own handler, so it comes first while there are changes).
+    PlatformBackHandler(enabled = unsaved && !vm.hubSettingsSaving) { confirmLeave = true }
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            title = { Text("保存せずに戻りますか？") },
+            text = { Text("変えた Hub の設定は、まだ Hub に入っていません。「Hub に保存」を押すまで Hub は変わりません。") },
+            confirmButton = { TextButton(onClick = { confirmLeave = false; onDone() }) { Text("保存せずに戻る") } },
+            dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("画面に残る") } },
+        )
+    }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onDone) { Text("← 戻る") }
+                TextButton(onClick = leave) { Text("← 戻る") }
                 Text("Hub の設定", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1)
                 // Fixed width so the label swap does not shift the heading.
                 TextButton(
@@ -157,6 +175,53 @@ fun HubSettingsScreen(vm: RemoteViewModel, onDone: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             SettingSwitch("スタッフ待機モード（トップ画面でスタッフを待つ）", staffWaiting, canEdit) { staffWaiting = it }
+            Text("トップに出すデモ（押すと表示 / 非表示）", style = MaterialTheme.typography.titleSmall)
+            val demos = read?.demos.orEmpty()
+            if (read != null && demos.isEmpty()) Text("Hub にデモが入っていません", style = MaterialTheme.typography.bodySmall)
+            // Filled = shown on the top screen, outlined = hidden.
+            ButtonGrid(DemoCatalog.sessionCandidates(demos), columns = 3) { app, modifier ->
+                val shown = app.demoId in visible
+                DemoTile(app, enabled = canEdit, modifier = modifier, outlined = !shown) {
+                    visible = if (shown) visible - app.demoId else visible + app.demoId
+                }
+            }
+            // Fixed line: the save result, else why saving is not possible now (the Hub not in front, a bad value).
+            val save = vm.hubSettingsSaveStatus
+            val (status, statusColor) = when {
+                save != null -> save.first to when (save.second) {
+                    LogState.READY -> StatusGreen
+                    LogState.SENT, LogState.ACK -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> StatusRed
+                }
+                block != null -> block to StatusRed
+                problem != null -> problem to StatusRed
+                else -> " " to MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Text(
+                status, Modifier.fillMaxWidth().height(40.dp), style = MaterialTheme.typography.bodySmall, color = statusColor,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionButton(
+                    if (vm.hubSettingsSaving) "保存中…" else "Hub に保存",
+                    enabled = draft != null && problem == null && block == null && !vm.hubSettingsSaving,
+                    modifier = Modifier.weight(1f),
+                ) { draft?.let(vm::saveHubSettings) }
+                // Fixed width whether or not it is offered: saving needs the Hub in front.
+                Box(Modifier.width(120.dp)) {
+                    if (block != null) {
+                        ActionButton("Hub を開く", enabled = vm.openHubBlockReason == null, modifier = Modifier.fillMaxWidth(), outlined = true) { vm.openHub() }
+                    }
+                }
+            }
+            // Fixed line: changes that are only on this screen.
+            Text(
+                if (unsaved) "未保存の変更があります（「Hub に保存」を押すまで Hub は変わりません）" else " ",
+                Modifier.fillMaxWidth().height(20.dp), style = MaterialTheme.typography.bodySmall, color = StatusRed,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            // Below: not part of 「Hub に保存」 (the device address goes to the files over adb, 触覚テスト plays at once).
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             DeviceAddressSection(vm, read)
             // Any Hub screen accepts it, the manage screen included; no confirmation (a staff operation).
             val hubInFront = vm.selectedQuest?.remoteState?.currentDemoId == DemoCatalog.HUB_ID
@@ -181,36 +246,6 @@ fun HubSettingsScreen(vm: RemoteViewModel, onDone: () -> Unit) {
                 testText, Modifier.fillMaxWidth().height(20.dp), style = MaterialTheme.typography.bodySmall, color = testColor,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Text("トップに出すデモ（押すと表示 / 非表示）", style = MaterialTheme.typography.titleSmall)
-            val demos = read?.demos.orEmpty()
-            if (read != null && demos.isEmpty()) Text("Hub にデモが入っていません", style = MaterialTheme.typography.bodySmall)
-            // Filled = shown on the top screen, outlined = hidden.
-            ButtonGrid(DemoCatalog.sessionCandidates(demos), columns = 3) { app, modifier ->
-                val shown = app.demoId in visible
-                DemoTile(app, enabled = canEdit, modifier = modifier, outlined = !shown) {
-                    visible = if (shown) visible - app.demoId else visible + app.demoId
-                }
-            }
-            // Fixed line: the save result / why saving is not possible.
-            val save = vm.hubSettingsSaveStatus
-            val (status, statusColor) = when {
-                save != null -> save.first to when (save.second) {
-                    LogState.READY -> StatusGreen
-                    LogState.SENT, LogState.ACK -> MaterialTheme.colorScheme.onSurfaceVariant
-                    else -> StatusRed
-                }
-                problem != null -> problem to StatusRed
-                else -> " " to MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            Text(
-                status, Modifier.fillMaxWidth().height(20.dp), style = MaterialTheme.typography.bodySmall, color = statusColor,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            ActionButton(
-                if (vm.hubSettingsSaving) "保存中…" else "Hub に保存",
-                enabled = draft != null && problem == null && block == null && !vm.hubSettingsSaving,
-                modifier = Modifier.fillMaxWidth(),
-            ) { draft?.let(vm::saveHubSettings) }
         }
     }
 }
@@ -276,7 +311,7 @@ private fun DeviceAddressSection(vm: RemoteViewModel, read: HubSettingsSnapshot?
         maxLines = 1, overflow = TextOverflow.Ellipsis,
     )
     ActionButton(
-        if (vm.deviceAddressWriting) "書き込み中…" else "書き込む",
+        if (vm.deviceAddressWriting) "書き込み中…" else "宛先を書き込み",
         enabled = canEdit,
         modifier = Modifier.fillMaxWidth(),
     ) { vm.writeDeviceAddress(DeviceAddress(player, group)) }
