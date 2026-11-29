@@ -1814,7 +1814,7 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
         val seq = reserveSeq() ?: return "sequence を確保できなかったため送信を中止しました" to LogState.ERROR
         val payload = DemoSwitchProtocol.buildHubSettingsSet(
             controllerId, seq, settings.hapticsUi, settings.recenterUi, settings.handStyle, settings.narrationVolume,
-            settings.staffWaiting, HubSettingsAccess.visibleDemos(settings.demos), config,
+            settings.staffWaiting, HubSettingsAccess.visibleDemos(settings.demos), config, settings.hapticsDelivery,
         )
         if (payload.toByteArray(Charsets.UTF_8).size > DemoSwitchProtocol.MAX_PAYLOAD_BYTES) return refused("大きすぎて送れません")
         val done = CompletableDeferred<Pair<String, LogState>>()

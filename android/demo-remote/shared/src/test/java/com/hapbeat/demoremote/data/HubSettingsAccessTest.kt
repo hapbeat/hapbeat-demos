@@ -38,6 +38,14 @@ class HubSettingsAccessTest {
     }
 
     @Test
+    fun hapticsDeliveryComesFromTheHubOrIsNull() {
+        val (old, _) = read { page(0, demos("volley"), 1) }
+        assertNull((old as HubSettingsRead.Read).settings.hapticsDelivery)
+        val (current, _) = read { page(0, demos("volley"), 1).copy(hapticsDelivery = "fire") }
+        assertEquals("fire", (current as HubSettingsRead.Read).settings.hapticsDelivery)
+    }
+
+    @Test
     fun noDemos() {
         val (result, _) = read { page(0, emptyList(), 0) }
         assertEquals(emptyList<HubDemo>(), (result as HubSettingsRead.Read).settings.demos)
@@ -87,6 +95,8 @@ class HubSettingsAccessTest {
         assertTrue(HubSettingsAccess.problem(id, settings.copy(narrationVolume = 110))!!.startsWith("ナレーション音量"))
         assertNull(HubSettingsAccess.problem(id, settings.copy(narrationVolume = 0)))
         assertNull(HubSettingsAccess.problem(id, settings.copy(narrationVolume = 100)))
+        assertNull(HubSettingsAccess.problem(id, settings.copy(hapticsDelivery = "fire")))
+        assertTrue(HubSettingsAccess.problem(id, settings.copy(hapticsDelivery = "clip"))!!.startsWith("触覚の送り方"))
         // 64 visible demos with long IDs do not fit in one datagram.
         val many = settings.copy(demos = (1..64).map { HubDemo("demo-${"x".repeat(50)}-$it", "D", true) })
         assertTrue(HubSettingsAccess.worstCaseBytes(id, many) > DemoSwitchProtocol.MAX_PAYLOAD_BYTES)

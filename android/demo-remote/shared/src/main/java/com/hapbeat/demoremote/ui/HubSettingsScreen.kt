@@ -41,7 +41,7 @@ import com.hapbeat.demoremote.protocol.DemoSwitchProtocol
 
 /**
  * The selected HMD's Hub-wide settings (what the Hub's manage screen offers besides the presets): the in-view button
- * defaults, the hand look, the narration volume, staff waiting mode and the demo tiles of the top screen. Starts from the settings last read;
+ * defaults, the hand look, the narration volume, the haptics delivery, staff waiting mode and the demo tiles of the top screen. Starts from the settings last read;
  * 保存 sends all of them with HUB_SETTINGS_SET and reads them again. The device address goes to the demos' files over adb
  * ([DeviceAddressSection]).
  */
@@ -54,9 +54,12 @@ fun HubSettingsScreen(vm: RemoteViewModel, onDone: () -> Unit) {
     var handStyle by remember(read) { mutableStateOf(read?.handStyle ?: "ghost") }
     var narrationVolume by remember(read) { mutableStateOf(read?.narrationVolume ?: DemoSwitchProtocol.DEFAULT_NARRATION_VOLUME) }
     var staffWaiting by remember(read) { mutableStateOf(read?.staffWaiting ?: false) }
+    // Null from a Hub built before the setting: the row is shown disabled and nothing is sent.
+    var hapticsDelivery by remember(read) { mutableStateOf(read?.hapticsDelivery) }
     var visible by remember(read) { mutableStateOf(read?.demos?.filter { it.visible }?.map { it.demoId }?.toSet() ?: emptySet()) }
     val draft = read?.copy(
         hapticsUi = hapticsUi, recenterUi = recenterUi, handStyle = handStyle, narrationVolume = narrationVolume, staffWaiting = staffWaiting,
+        hapticsDelivery = hapticsDelivery,
         demos = read.demos.map { it.copy(visible = it.demoId in visible) },
     )
     // A change after a save makes its result stale.
@@ -133,6 +136,25 @@ fun HubSettingsScreen(vm: RemoteViewModel, onDone: () -> Unit) {
                 if (narrationVolume != DemoSwitchProtocol.DEFAULT_NARRATION_VOLUME) "全デモがナレーション対応版になってから変えてください" else " ",
                 Modifier.fillMaxWidth().height(20.dp), style = MaterialTheme.typography.bodySmall, color = StatusRed,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("触覚の送り方", Modifier.weight(1f))
+                val deliveryEditable = canEdit && hapticsDelivery != null
+                FilterChip(
+                    selected = hapticsDelivery == DemoSwitchProtocol.HAPTICS_DELIVERY_STREAM, enabled = deliveryEditable,
+                    onClick = { hapticsDelivery = DemoSwitchProtocol.HAPTICS_DELIVERY_STREAM }, label = { Text("ストリーム") },
+                )
+                FilterChip(
+                    selected = hapticsDelivery == DemoSwitchProtocol.HAPTICS_DELIVERY_FIRE, enabled = deliveryEditable,
+                    onClick = { hapticsDelivery = DemoSwitchProtocol.HAPTICS_DELIVERY_FIRE }, label = { Text("本体保存（FIRE）") },
+                )
+            }
+            // Fixed line: what fire needs, or that this Hub is too old for the setting.
+            Text(
+                if (read != null && read.hapticsDelivery == null) "この Hub は触覚の送り方に未対応です（Hub を更新してください）"
+                else "本体保存は、Kit を入れた Hapbeat が必要。対応していないデモはストリームのまま",
+                Modifier.fillMaxWidth().height(20.dp), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             SettingSwitch("スタッフ待機モード（トップ画面でスタッフを待つ）", staffWaiting, canEdit) { staffWaiting = it }
             DeviceAddressSection(vm, read)

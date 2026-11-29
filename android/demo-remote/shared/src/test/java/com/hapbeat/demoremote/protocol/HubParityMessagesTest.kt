@@ -176,6 +176,35 @@ class HubParityMessagesTest {
         assertTrue(parse(settingsGet.replace("\"from\":0", "\"from\":63")) is DemoSwitchMessage.HubSettingsGet)
     }
 
+    // ---- haptics_delivery (optional in HUB_SETTINGS / HUB_SETTINGS_SET, signed last) ----
+
+    /** contracts unsigned_hub_settings_delivery / unsigned_hub_settings_set_delivery. */
+    private val settingsDelivery = settings.dropLast(1) + ",\"haptics_delivery\":\"fire\"}"
+    private val settingsSetDelivery = settingsSet.dropLast(1) + ",\"haptics_delivery\":\"fire\"}"
+
+    @Test
+    fun hapticsDeliveryIsOptionalAndSignedLast() {
+        assertNull((parse(settings) as DemoSwitchMessage.HubSettings).hapticsDelivery)
+        val page = parse(settingsDelivery) as DemoSwitchMessage.HubSettings
+        assertEquals("fire", page.hapticsDelivery)
+        assertTrue(DemoSwitchProtocol.canonical(page).endsWith("demos=29:volley;1;6:Volley|fps;0;3:FPS\nhaptics_delivery=4:fire\n"))
+        assertEquals("1751d9eb0927b28114724ac823856f0d11d8c37de42015bbe341fcb2f54e5bef", hmac(page))
+
+        val set = parse(settingsSetDelivery) as DemoSwitchMessage.HubSettingsSet
+        assertEquals("fire", set.hapticsDelivery)
+        assertEquals("fb478babd4fd334fd18045e8e889b8e9c1fd0ed2d03f5e5bcb6f5f3b5a5b6e1b", hmac(set))
+        assertEquals(
+            settingsSetDelivery,
+            DemoSwitchProtocol.buildHubSettingsSet("remote-pixel", 46, false, true, "skin", 60, false, listOf("volley"), unsigned, "fire"),
+        )
+        // Without it (a Hub that does not report it) nothing is added, so an older Hub still accepts the message.
+        assertEquals(settingsSet, DemoSwitchProtocol.buildHubSettingsSet("remote-pixel", 46, false, true, "skin", 60, false, listOf("volley"), unsigned, null))
+        listOf("\"Fire\"", "\"clip\"", "1", "null").forEach { bad ->
+            assertNull(bad, parse(settingsDelivery.replace("\"fire\"", bad)))
+            assertNull(bad, parse(settingsSetDelivery.replace("\"fire\"", bad)))
+        }
+    }
+
     // ---- HUB_SETTINGS_SET ----
 
     @Test

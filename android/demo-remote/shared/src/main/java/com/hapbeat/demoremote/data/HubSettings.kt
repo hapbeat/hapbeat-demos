@@ -22,6 +22,8 @@ data class HubSettingsSnapshot(
     val player: Int,
     val group: Int,
     val demos: List<HubDemo>,
+    /** `haptics_delivery` of every launch (`stream` / `fire`); null from a Hub built before it (not shown, not sent). */
+    val hapticsDelivery: String? = null,
 )
 
 /** Outcome of reading the Hub-wide settings. */
@@ -67,7 +69,7 @@ object HubSettingsAccess {
             if (demos.size == page.demoCount) {
                 return HubSettingsRead.Read(HubSettingsSnapshot(
                     page.revision, page.hapticsUi, page.recenterUi, page.handStyle, page.narrationVolume, page.staffWaiting, page.player, page.group,
-                    demos.toList(),
+                    demos.toList(), page.hapticsDelivery,
                 ))
             }
         }
@@ -80,6 +82,7 @@ object HubSettingsAccess {
     fun problem(controllerId: String, settings: HubSettingsSnapshot): String? {
         if (settings.handStyle !in DemoSwitchProtocol.HAND_STYLES) return "手の見た目が正しくありません"
         if (settings.narrationVolume !in DemoSwitchProtocol.NARRATION_VOLUMES) return "ナレーション音量が正しくありません"
+        if (settings.hapticsDelivery != null && settings.hapticsDelivery !in DemoSwitchProtocol.HAPTICS_DELIVERIES) return "触覚の送り方が正しくありません"
         if (worstCaseBytes(controllerId, settings) > DemoSwitchProtocol.MAX_PAYLOAD_BYTES) return "表示するデモが多すぎて送れません（Hub で変更してください）"
         return null
     }
@@ -87,7 +90,7 @@ object HubSettingsAccess {
     /** Bytes of the HUB_SETTINGS_SET for [settings] with the largest sequence and an `auth` field. */
     fun worstCaseBytes(controllerId: String, settings: HubSettingsSnapshot): Int = DemoSwitchProtocol.buildHubSettingsSet(
         controllerId, DemoSwitchProtocol.MAX_SEQ, settings.hapticsUi, settings.recenterUi, settings.handStyle,
-        settings.narrationVolume, settings.staffWaiting, visibleDemos(settings.demos), WORST_CASE_AUTH,
+        settings.narrationVolume, settings.staffWaiting, visibleDemos(settings.demos), WORST_CASE_AUTH, settings.hapticsDelivery,
     ).toByteArray(Charsets.UTF_8).size
 
     /** "プレイヤー 1・グループ 指定なし" for the device address read by the Hub. */

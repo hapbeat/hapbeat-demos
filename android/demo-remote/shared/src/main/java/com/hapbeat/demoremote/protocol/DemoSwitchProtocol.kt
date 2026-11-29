@@ -73,19 +73,23 @@ sealed interface DemoSwitchMessage {
     /**
      * One page of the Hub-wide settings: the five launch settings ([narrationVolume] 0..100 in steps of 10), this headset's device address ([player] / [group],
      * -1 = not specified) and the installed [demos] from [from] that fit in one datagram ([demoCount] in all).
+     * [hapticsDelivery]: `stream` / `fire`, null from a Hub built before it (the setting is then neither shown nor sent).
      */
     data class HubSettings(
         override val controllerId: String, val nonce: String, val revision: Long,
         val hapticsUi: Boolean, val recenterUi: Boolean, val handStyle: String, val narrationVolume: Int, val staffWaiting: Boolean,
         val player: Int, val group: Int, val demoCount: Int, val from: Int, val demos: List<HubDemo>,
-        override val auth: String?,
+        override val auth: String?, val hapticsDelivery: String? = null,
     ) : DemoSwitchMessage
 
-    /** Overwrites the Hub-wide settings; [visibleDemos] are the installed demos shown as tiles. PRESET_SET rules. */
+    /**
+     * Overwrites the Hub-wide settings; [visibleDemos] are the installed demos shown as tiles. PRESET_SET rules.
+     * [hapticsDelivery] is optional (null: the Hub keeps its value) and sent only to a Hub whose HUB_SETTINGS carried it.
+     */
     data class HubSettingsSet(
         override val controllerId: String, val seq: Long, val demoId: String,
         val hapticsUi: Boolean, val recenterUi: Boolean, val handStyle: String, val narrationVolume: Int, val staffWaiting: Boolean,
-        val visibleDemos: List<String>, override val auth: String?,
+        val visibleDemos: List<String>, override val auth: String?, val hapticsDelivery: String? = null,
     ) : DemoSwitchMessage
 
     /** Starts a Demo Session from [steps] (1..32, not stored); READY once the first demo has the foreground. */
@@ -145,6 +149,10 @@ object DemoSwitchProtocol {
     val NARRATION_VOLUMES = 0..100 step 10
     const val NARRATION_VOLUME_STEP = 10
     const val DEFAULT_NARRATION_VOLUME = 50
+    /** `haptics_delivery` (demo-session.md「触覚の送り方」): stream (default) or fire. */
+    const val HAPTICS_DELIVERY_STREAM = "stream"
+    const val HAPTICS_DELIVERY_FIRE = "fire"
+    val HAPTICS_DELIVERIES = setOf(HAPTICS_DELIVERY_STREAM, HAPTICS_DELIVERY_FIRE)
     /** STATE `screen`: the completion panel / the Hub's finish screen is `completion`, the Hub's manage screen `manage`. */
     val SCREENS = setOf("main", "completion", "manage")
 
@@ -263,11 +271,12 @@ object DemoSwitchProtocol {
         field(this, "player", m.player.toString()); field(this, "group", m.group.toString())
         field(this, "demo_count", m.demoCount.toString()); field(this, "from", m.from.toString())
         field(this, "demos", canonicalHubDemos(m.demos))
+        m.hapticsDelivery?.let { field(this, "haptics_delivery", it) }
     }.toString()
 
     fun canonicalHubSettingsSet(
         controllerId: String, seq: Long, hapticsUi: Boolean, recenterUi: Boolean, handStyle: String, narrationVolume: Int,
-        staffWaiting: Boolean, visibleDemos: List<String>,
+        staffWaiting: Boolean, visibleDemos: List<String>, hapticsDelivery: String? = null,
     ): String = StringBuilder(HEADER + "COMMAND\n").apply {
         field(this, "version", "1"); field(this, "type", "HUB_SETTINGS_SET"); field(this, "controller_id", controllerId)
         field(this, "seq", seq.toString()); field(this, "demo_id", HUB_DEMO_ID)
@@ -275,6 +284,7 @@ object DemoSwitchProtocol {
         field(this, "hand_style", handStyle); field(this, "narration_volume", narrationVolume.toString())
         field(this, "staff_waiting", staffWaiting.toString())
         field(this, "visible_demos", visibleDemos.joinToString("|"))
+        hapticsDelivery?.let { field(this, "haptics_delivery", it) }
     }.toString()
 
     fun canonicalHubStart(controllerId: String, seq: Long, steps: List<PresetStep>): String = StringBuilder(HEADER + "COMMAND\n").apply {
@@ -345,7 +355,7 @@ object DemoSwitchProtocol {
         is DemoSwitchMessage.HubSettings -> canonicalHubSettings(message)
         is DemoSwitchMessage.HubSettingsSet -> canonicalHubSettingsSet(
             message.controllerId, message.seq, message.hapticsUi, message.recenterUi, message.handStyle, message.narrationVolume,
-            message.staffWaiting, message.visibleDemos,
+            message.staffWaiting, message.visibleDemos, message.hapticsDelivery,
         )
         is DemoSwitchMessage.HubStart -> canonicalHubStart(message.controllerId, message.seq, message.steps)
         is DemoSwitchMessage.DemoSettingsGet -> canonicalDemoSettingsGet(message.controllerId, message.nonce, message.target)
@@ -431,14 +441,14 @@ object DemoSwitchProtocol {
 
     fun buildHubSettingsSet(
         controllerId: String, seq: Long, hapticsUi: Boolean, recenterUi: Boolean, handStyle: String, narrationVolume: Int,
-        staffWaiting: Boolean, visibleDemos: List<String>, config: AuthConfig,
+        staffWaiting: Boolean, visibleDemos: List<String>, config: AuthConfig, hapticsDelivery: String? = null,
     ): String = withAuth(
-        linkedMapOf(
+        linkedMapOf<String, Any?>(
             "version" to 1, "type" to "HUB_SETTINGS_SET", "controller_id" to controllerId, "seq" to seq, "demo_id" to HUB_DEMO_ID,
             "haptics_ui" to hapticsUi, "recenter_ui" to recenterUi, "hand_style" to handStyle, "narration_volume" to narrationVolume,
             "staff_waiting" to staffWaiting, "visible_demos" to visibleDemos,
-        ),
-        config, canonicalHubSettingsSet(controllerId, seq, hapticsUi, recenterUi, handStyle, narrationVolume, staffWaiting, visibleDemos),
+        ).apply { hapticsDelivery?.let { put("haptics_delivery", it) } },
+        config, canonicalHubSettingsSet(controllerId, seq, hapticsUi, recenterUi, handStyle, narrationVolume, staffWaiting, visibleDemos, hapticsDelivery),
     )
 
     /** HUB_START with [steps] as given (callers pass validated steps); `options` / `retry` are written as in PRESET_SET. */
@@ -603,7 +613,8 @@ object DemoSwitchProtocol {
                 DemoSwitchMessage.HubSettingsGet(controllerId, nonceField(obj) ?: return null, hubFromField(obj) ?: return null, auth)
             }
             "HUB_SETTINGS" -> {
-                if (!onlyFields(obj, HUB_SETTINGS_FIELDS)) return null
+                if (!onlyFields(obj, HUB_SETTINGS_FIELDS, HUB_SETTINGS_OPTIONAL_FIELDS)) return null
+                val hapticsDelivery = if ("haptics_delivery" in obj) hapticsDeliveryField(obj) ?: return null else null
                 DemoSwitchMessage.HubSettings(
                     controllerId = controllerId,
                     nonce = nonceField(obj) ?: return null,
@@ -619,10 +630,12 @@ object DemoSwitchProtocol {
                     from = hubFromField(obj) ?: return null,
                     demos = hubDemosField(obj) ?: return null,
                     auth = auth,
+                    hapticsDelivery = hapticsDelivery,
                 )
             }
             "HUB_SETTINGS_SET" -> {
-                if (!onlyFields(obj, HUB_SETTINGS_SET_FIELDS)) return null
+                if (!onlyFields(obj, HUB_SETTINGS_SET_FIELDS, HUB_SETTINGS_OPTIONAL_FIELDS)) return null
+                val hapticsDelivery = if ("haptics_delivery" in obj) hapticsDeliveryField(obj) ?: return null else null
                 val visible = (obj["visible_demos"] as? JsonArray)?.items ?: return null
                 if (visible.size > MAX_HUB_DEMOS) return null
                 val ids = visible.map { (it as? JsonString)?.value?.takeIf { id -> isIdentifier(id) } ?: return null }
@@ -638,6 +651,7 @@ object DemoSwitchProtocol {
                     staffWaiting = boolField(obj, "staff_waiting") ?: return null,
                     visibleDemos = ids,
                     auth = auth,
+                    hapticsDelivery = hapticsDelivery,
                 )
             }
             "HUB_START" -> {
@@ -701,6 +715,8 @@ object DemoSwitchProtocol {
 
     private fun narrationVolumeField(obj: Map<String, JsonValue>): Int? =
         intField(obj, "narration_volume")?.takeIf { it in 0L..100L && it.toInt() in NARRATION_VOLUMES }?.toInt()
+
+    private fun hapticsDeliveryField(obj: Map<String, JsonValue>): String? = stringField(obj, "haptics_delivery")?.takeIf { it in HAPTICS_DELIVERIES }
 
     private fun hubFromField(obj: Map<String, JsonValue>): Int? =
         intField(obj, "from")?.takeIf { it in HUB_SETTINGS_FROM.first..HUB_SETTINGS_FROM.last }?.toInt()
@@ -780,6 +796,8 @@ object DemoSwitchProtocol {
         "revision", "haptics_ui", "recenter_ui", "hand_style", "narration_volume", "staff_waiting", "player", "group", "demo_count", "demos",
     )
     private val HUB_SETTINGS_SET_FIELDS = SWITCH_FIELDS + setOf("haptics_ui", "recenter_ui", "hand_style", "narration_volume", "staff_waiting", "visible_demos")
+    /** Optional in HUB_SETTINGS and HUB_SETTINGS_SET, signed last when present. */
+    private val HUB_SETTINGS_OPTIONAL_FIELDS = setOf("haptics_delivery")
     private val HUB_START_FIELDS = SWITCH_FIELDS + "steps"
     private val DEMO_SETTINGS_GET_FIELDS = DISCOVER_FIELDS + "target"
     private val DEMO_SETTINGS_FIELDS = DEMO_SETTINGS_GET_FIELDS + setOf("hub_id", "revision", "installed", "settings")
