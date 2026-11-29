@@ -441,18 +441,25 @@ private fun ControlTab(vm: RemoteViewModel) {
     }
 }
 
-/** 「境界を止める／戻す」 over adb, run at once; a fixed line under it says why they are gray. */
+/**
+ * The boundary as one toggle over adb: 「境界: 有効」 / 「境界: 無効」 shows the state read back, a press switches it at once
+ * (the same setprop as before). 「境界: 未取得」 while it cannot be read: there is no side to switch to. Full width, so the
+ * label never moves anything; a fixed line under it says why it is gray, else what a press does.
+ */
 @Composable
 private fun BoundaryGroup(vm: RemoteViewModel) {
-    val block = vm.boundaryBlockReason
+    val quest = vm.selectedQuest
+    val state = if (quest?.adb == AdbState.CONNECTED) quest.boundary else BoundaryState.UNKNOWN
+    val block = vm.boundaryBlockReason ?: if (state == BoundaryState.UNKNOWN) "境界の状態を読めていません（adb で読み直すと切り替えられます）" else null
     Text("境界", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val enabled = block == null && !vm.boundaryRunning
-        ActionButton("境界を止める", enabled = enabled, modifier = Modifier.weight(1f)) { vm.setBoundaryPaused(true) }
-        ActionButton("境界を戻す", enabled = enabled, modifier = Modifier.weight(1f), outlined = true) { vm.setBoundaryPaused(false) }
-    }
+    ActionButton(
+        "境界: ${QuestBoundary.label(state)}",
+        enabled = block == null && !vm.boundaryRunning,
+        modifier = Modifier.fillMaxWidth(),
+        outlined = state != BoundaryState.ACTIVE,
+    ) { vm.setBoundaryPaused(state == BoundaryState.ACTIVE) }
     Text(
-        block ?: " ",
+        block ?: if (state == BoundaryState.ACTIVE) "押すと境界を無効にします" else "押すと境界を有効に戻します",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
@@ -812,39 +819,33 @@ private fun LogRow(entry: LogEntry) {
 // ---- mirror ---------------------------------------------------------------------------------
 
 /**
- * The header above the mirror: the three actions used most during a demo (back to the Hub, the shared pause, the Hub's
- * settings) stay one tap away whatever tab is open, then the mirror switch. Under it, the mirror route and its retry.
+ * The header above the mirror: the four actions used most during a demo stay one tap away whatever tab is open, as 2 x 2
+ * compact buttons (back to the Hub, the shared pause, 視線リセット, the Hub's settings) with the mirror switch on the right.
+ * Two compact rows are as tall as the d9 header (one row plus the mirror line); the route and 再試行 are on the mirror.
  */
 @Composable
 private fun MirrorHeader(vm: RemoteViewModel, onOpenHubSettings: () -> Unit) {
     Column {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            ActionButton("Hub を開く", enabled = vm.openHubBlockReason == null, modifier = Modifier.weight(1f), compact = true) { vm.openHub() }
-            ActionButton(
-                "メニューを開く", enabled = vm.demoSwitchBlockReason == null, modifier = Modifier.weight(1f), compact = true,
-            ) { vm.sendControl(ControlCatalog.menuOpen) }
-            ActionButton(
-                "Hub の設定", enabled = vm.selectedQuest != null, modifier = Modifier.weight(1f), outlined = true, compact = true,
-            ) { onOpenHubSettings() }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ActionButton("Hub を開く", enabled = vm.openHubBlockReason == null, modifier = Modifier.weight(1f), compact = true) { vm.openHub() }
+                    ActionButton(
+                        "メニューを開く", enabled = vm.demoSwitchBlockReason == null, modifier = Modifier.weight(1f), compact = true,
+                    ) { vm.sendControl(ControlCatalog.menuOpen) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ActionButton(
+                        ControlCatalog.recenter.label, enabled = vm.demoSwitchBlockReason == null, modifier = Modifier.weight(1f), compact = true,
+                    ) { vm.sendControl(ControlCatalog.recenter) }
+                    ActionButton(
+                        "Hub の設定", enabled = vm.selectedQuest != null, modifier = Modifier.weight(1f), outlined = true, compact = true,
+                    ) { onOpenHubSettings() }
+                }
+            }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("ミラー", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Switch(checked = vm.mirrorEnabled, onCheckedChange = vm::changeMirrorEnabled)
-            }
-        }
-        // Keeps its line while the text changes; the retry button has a fixed width whether or not it is shown.
-        if (vm.mirrorEnabled) {
-            Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    vm.mirrorRouteText.ifEmpty { " " },
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Box(Modifier.width(88.dp)) {
-                    if (vm.mirrorStatus.startsWith("ミラーエラー")) TextButton(onClick = vm::retryMirror) { Text("再試行") }
-                }
             }
         }
         PlatformMirrorHeaderExtras(vm)
@@ -860,7 +861,17 @@ private fun MirrorPane(vm: RemoteViewModel, modifier: Modifier) {
             PlatformMirrorVideo(vm, Modifier.aspectRatio(aspect))
         }
         if (vm.mirrorStatus.isNotEmpty()) {
-            Text(vm.mirrorStatus, color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(vm.mirrorStatus, color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+                if (vm.mirrorStatus.startsWith("ミラーエラー")) TextButton(onClick = vm::retryMirror) { Text("再試行") }
+            }
+        }
+        // The route, on the video at the top left: off the header so the 2 x 2 buttons keep its height.
+        if (vm.mirrorRouteText.isNotEmpty()) {
+            Text(
+                vm.mirrorRouteText, color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.TopStart).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 4.dp, vertical = 2.dp),
+            )
         }
     }
 }

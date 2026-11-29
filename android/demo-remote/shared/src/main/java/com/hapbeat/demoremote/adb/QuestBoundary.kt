@@ -24,10 +24,10 @@ object QuestBoundary {
         else -> BoundaryState.UNKNOWN
     }
 
-    /** Word for the status line "境界: …". */
+    /** Word for "境界: …" (the status line and the toggle): 無効 = paused, 有効 = the boundary is on. */
     fun label(state: BoundaryState): String = when (state) {
-        BoundaryState.PAUSED -> "なし"
-        BoundaryState.ACTIVE -> "あり"
-        BoundaryState.UNKNOWN -> "不明"
+        BoundaryState.PAUSED -> "無効"
+        BoundaryState.ACTIVE -> "有効"
+        BoundaryState.UNKNOWN -> "未取得"
     }
 }

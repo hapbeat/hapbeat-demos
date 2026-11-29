@@ -267,7 +267,7 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
     /** The button offered beside [portStatus]. */
     var portAction by mutableStateOf(PortAction.NONE); private set
     var portActionRunning by mutableStateOf(false); private set
-    /** 「境界を止める／戻す」 is running on the selected HMD. */
+    /** The boundary toggle (「境界: 有効／無効」) is running on the selected HMD. */
     var boundaryRunning by mutableStateOf(false); private set
 
     val selectedQuest: QuestState? get() = quests.firstOrNull { it.ip == selectedIp }
@@ -1398,9 +1398,9 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
         val response = adbShell(ip, QuestBoundary.setCommand(paused = true)) ?: return
         val label = quests.firstOrNull { it.ip == ip }?.label ?: ip
         if (response.exitCode != 0) {
-            addLog(label, "境界を止める（接続時）", null, LogState.ERROR, "exit ${response.exitCode}")
+            addLog(label, "境界を無効化（接続時）", null, LogState.ERROR, "exit ${response.exitCode}")
         } else {
-            fileLog("$label $ip 境界を止めました（接続時）")
+            fileLog("$label $ip 境界を無効にしました（接続時）")
         }
     }
 
@@ -1411,7 +1411,7 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
         return state
     }
 
-    /** Why 「境界を止める／戻す」 cannot be pressed, or null (they need adb to the selected HMD). */
+    /** Why the boundary toggle cannot be pressed, or null (it needs adb to the selected HMD). */
     val boundaryBlockReason: String?
         get() {
             val quest = selectedQuest ?: return "Quest を一覧から選択してください"
@@ -1426,7 +1426,7 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
         boundaryRunning = true
         scope.launch {
             try {
-                val content = if (paused) "境界を止める" else "境界を戻す"
+                val content = if (paused) "境界を無効化" else "境界を有効化"
                 val logId = addLog(quest.label, "$content（adb）", null, LogState.SENT)
                 val response = adbShell(ip, QuestBoundary.setCommand(paused))
                 if (response == null) {

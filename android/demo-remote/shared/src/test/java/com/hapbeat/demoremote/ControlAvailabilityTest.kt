@@ -68,8 +68,14 @@ class ControlAvailabilityTest {
 
     @Test
     fun otherActionsDoNotDependOnState() {
-        assertNull(reason("recenter", null))
+        assertNull(ControlCatalog.unavailableReason(ControlCatalog.recenter, null))
         assertNull(reason("menu_open", null))
+    }
+
+    @Test
+    fun recenterIsInTheHeaderOnly() {
+        assertEquals("recenter", ControlCatalog.recenter.action)
+        assertTrue(ControlCatalog.groups.flatMap { it.actions }.none { it.action == "recenter" })
     }
 
     @Test

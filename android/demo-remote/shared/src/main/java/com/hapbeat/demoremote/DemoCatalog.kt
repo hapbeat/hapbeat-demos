@@ -233,6 +233,9 @@ data class ControlGroup(val title: String, val actions: List<ControlAction>, val
 object ControlCatalog {
     val menuOpen = ControlAction("メニューを開く", "menu_open")
 
+    /** CONTROL `recenter`: in the header (the action used most), not in a group. */
+    val recenter = ControlAction("視線リセット", "recenter")
+
     /** CONTROL `haptics_test`: the Hub plays 100 Hz for 1 s to the HMD's Hapbeat address (any Hub screen). */
     val hubHapticsTest = ControlAction("触覚テスト（100 Hz・1 秒）", "haptics_test", demoId = DemoCatalog.HUB_ID)
 
@@ -244,8 +247,7 @@ object ControlCatalog {
             ControlAction("メニューを閉じる", "menu_close"),
             ControlAction("次へ", "session_next"),
         ), stateful = true),
-        ControlGroup("視線・触覚", listOf(
-            ControlAction("視線リセット", "recenter"),
+        ControlGroup("触覚", listOf(
             ControlAction("触覚 ON", "haptics_on"),
             ControlAction("触覚 OFF", "haptics_off"),
         )),

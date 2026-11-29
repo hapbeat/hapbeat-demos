@@ -24,8 +24,8 @@ class QuestBoundaryTest {
 
     @Test
     fun labels() {
-        assertEquals("なし", QuestBoundary.label(BoundaryState.PAUSED))
-        assertEquals("あり", QuestBoundary.label(BoundaryState.ACTIVE))
-        assertEquals("不明", QuestBoundary.label(BoundaryState.UNKNOWN))
+        assertEquals("無効", QuestBoundary.label(BoundaryState.PAUSED))
+        assertEquals("有効", QuestBoundary.label(BoundaryState.ACTIVE))
+        assertEquals("未取得", QuestBoundary.label(BoundaryState.UNKNOWN))
     }
 }

@@ -33,15 +33,21 @@ fun AppTheme(content: @Composable () -> Unit) {
 /** Minimum touch height for every action button (56dp). */
 val ButtonMinHeight = 56.dp
 
+/** Minimum height of a compact button: two rows of them are as tall as the d9 header (one row plus the mirror line). */
+val CompactButtonHeight = 44.dp
+
 /** Grids of buttons read better as tiles than as rows of capsules. */
 internal val ButtonShape = RoundedCornerShape(6.dp)
 
-/** [compact]: narrow padding and a smaller label in up to two lines, for several buttons side by side in a phone's header. */
+/**
+ * [compact]: narrow padding and a smaller label in up to two lines, for several buttons side by side in a phone's header,
+ * with [CompactButtonHeight] as the minimum height instead of [ButtonMinHeight].
+ */
 @Composable
 fun ActionButton(
     text: String, enabled: Boolean, modifier: Modifier = Modifier, outlined: Boolean = false, compact: Boolean = false, onClick: () -> Unit,
 ) {
-    val m = modifier.heightIn(min = ButtonMinHeight)
+    val m = modifier.heightIn(min = if (compact) CompactButtonHeight else ButtonMinHeight)
     val padding = if (compact) CompactPadding else ButtonDefaults.ContentPadding
     val label: @Composable () -> Unit = {
         if (compact) Text(text, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, maxLines = 2)
