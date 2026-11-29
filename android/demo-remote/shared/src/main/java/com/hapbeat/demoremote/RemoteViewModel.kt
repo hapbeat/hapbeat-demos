@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import com.hapbeat.demoremote.adb.AdbConnectResult
 import com.hapbeat.demoremote.adb.AdbRetryPolicy
 import com.hapbeat.demoremote.adb.BoundaryState
+import com.hapbeat.demoremote.adb.DemoInputFile
+import com.hapbeat.demoremote.adb.DemoInputSummary
 import com.hapbeat.demoremote.adb.DeviceAddress
 import com.hapbeat.demoremote.adb.DeviceAddressFile
 import com.hapbeat.demoremote.adb.DeviceAddressSummary
@@ -102,6 +104,8 @@ data class QuestState(
     val installed: Set<String>? = null,
     /** The installed demos' `hapbeat-device.json` read over adb ([DeviceAddressFile]); null until read. */
     val address: DeviceAddressSummary? = null,
+    /** The shared-pause demos' `hapbeat-demo-input.json` read over adb ([DemoInputFile]); null until read. */
+    val demoInput: DemoInputSummary? = null,
     /** Read-only state from adb (developer mode, adb, build, uptime); "" until adb has connected. */
     val info: String = "",
     /** STATE `device_model` last reported; null until a STATE carried it. */
@@ -238,6 +242,10 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
     var deviceAddressWriting by mutableStateOf(false); private set
     /** Progress / result of the last device address write on the selected HMD (text, state); null before writing. */
     var deviceAddressStatus by mutableStateOf<Pair<String, LogState>?>(null); private set
+    /** The left-hand menu gesture switch ([DemoInputFile]) is being written to the selected HMD. */
+    var demoInputWriting by mutableStateOf(false); private set
+    /** Progress / result of the last left-hand menu gesture write on the selected HMD (text, state); null before writing. */
+    var demoInputStatus by mutableStateOf<Pair<String, LogState>?>(null); private set
     /**
      * The phone's copy of each Hub's per-demo settings (demo-session.md「デモごとの設定」, keyed by its `hub_id`), with the changes
      * saved while the Hub was not in front (unwritten). Kept in the settings, so they survive closing the app ([DemoSettingsStore]).
@@ -516,6 +524,7 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
         hubPresetStatus = ""
         hubSettingsStatus = ""
         deviceAddressStatus = null
+        demoInputStatus = null
         hubFrontIp = null
         resetPortDiagnosis(force = true)
         followHubFront()
@@ -1362,6 +1371,7 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
             val packages = adbShell(ip, "pm list packages")?.output?.let { QuestAdb.parsePackages(it) } ?: return@launch
             updateQuest(ip) { it.copy(installed = packages) }
             refreshDeviceAddress(ip)
+            refreshDemoInput(ip)
         }
     }
 
@@ -1383,6 +1393,7 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
         if (settings.pauseBoundaryOnConnect) pauseBoundaryOnConnect(ip)
         refreshBoundary(ip)
         refreshDeviceAddress(ip)
+        refreshDemoInput(ip)
         // Read-only state for the diagnosis (uptime tells a reboot apart from a Wi-Fi problem).
         val developer = adbShell(ip, "settings get global development_settings_enabled")?.output ?: return
         val adbEnabled = adbShell(ip, "settings get global adb_enabled")?.output ?: return
@@ -1456,11 +1467,14 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
             return if (DeviceAddressFile.targets(installed).isEmpty()) "この HMD に既知のデモが入っていません" else null
         }
 
-    /** Reads the selected HMD's address files again (the Hub settings screen opens). */
+    /** Reads the selected HMD's address and input files again (the Hub settings screen opens). */
     fun readDeviceAddress() {
         val quest = selectedQuest ?: return
         if (quest.adb != AdbState.CONNECTED) return
-        scope.launch { refreshDeviceAddress(quest.ip) }
+        scope.launch {
+            refreshDeviceAddress(quest.ip)
+            refreshDemoInput(quest.ip)
+        }
     }
 
     /** `cat` of every installed known demo's file into the Quest entry; stops (keeps the old value) when adb is lost. */
@@ -1518,6 +1532,73 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
         val read = DeviceAddressFile.parse(check.exitCode, check.allOutput)
         val ok = mkdir.exitCode == 0 && write.exitCode == 0 && DeviceAddressFile.verified(address, read)
         if (!ok) fileLog("$ip $packageName 宛先の書き込み失敗: mkdir ${mkdir.exitCode} / 書き込み ${write.exitCode} / ${check.allOutput.trim().take(120)}")
+        return ok
+    }
+
+    // ---- left-hand menu gesture (hapbeat-demo-input.json) --------------------------------------------------
+
+    /** Why the gesture switch cannot be written to the selected HMD, or null (adb and at least one demo with the shared pause). */
+    val demoInputBlockReason: String?
+        get() {
+            val quest = selectedQuest ?: return "Quest を一覧から選択してください"
+            if (quest.adb != AdbState.CONNECTED) return "adb 接続中だけ使えます（HMD の状態欄の「adb 接続」でつないでください）"
+            val installed = quest.installed ?: return "インストール済みのアプリを確認中です"
+            return if (DemoInputFile.targets(installed).isEmpty()) "この HMD に共通の一時停止を持つデモが入っていません" else null
+        }
+
+    /** `cat` of every installed shared-pause demo's file into the Quest entry; stops (keeps the old value) when adb is lost. */
+    private suspend fun refreshDemoInput(ip: String) {
+        val installed = quests.firstOrNull { it.ip == ip }?.installed ?: return
+        val reads = DemoInputFile.targets(installed).map { app ->
+            val response = adbShell(ip, DemoInputFile.readCommand(app.packageName)) ?: return
+            app.packageName to DemoInputFile.parse(response.exitCode, response.allOutput)
+        }
+        updateQuest(ip) { it.copy(demoInput = DemoInputFile.summarize(reads)) }
+    }
+
+    /**
+     * Writes [pauseGesture] to every installed demo with the shared pause (not the Hub, not MORPH) of the selected HMD:
+     * `mkdir -p`, write, then `cat` to check, like the device address. No dialog. Each demo reads it at its next start.
+     */
+    fun writeDemoInput(pauseGesture: Boolean) {
+        val quest = selectedQuest ?: return
+        if (demoInputWriting || demoInputBlockReason != null) return
+        val ip = quest.ip
+        val targets = DemoInputFile.targets(quest.installed.orEmpty())
+        demoInputWriting = true
+        demoInputStatus = "書き込み中…" to LogState.SENT
+        scope.launch {
+            try {
+                val logId = addLog(quest.label, "左手のメニュー操作 ${if (pauseGesture) "有効" else "無効"}（adb）", null, LogState.SENT)
+                val failed = mutableListOf<String>()
+                for (app in targets) {
+                    val ok = writeDemoInputFile(ip, app.packageName, pauseGesture)
+                    if (ok == null) {
+                        updateLog(logId) { it.copy(state = LogState.ERROR, detail = "adb 接続が切れました") }
+                        if (ip == selectedIp) demoInputStatus = "adb 接続が切れました" to LogState.ERROR
+                        return@launch
+                    }
+                    if (!ok) failed += app.label
+                }
+                val result = DeviceAddressFile.resultText(targets.size - failed.size, failed)
+                val state = if (failed.isEmpty()) LogState.READY else LogState.FAILED
+                updateLog(logId) { it.copy(state = state, detail = result) }
+                refreshDemoInput(ip)
+                if (ip == selectedIp) demoInputStatus = result to state
+            } finally {
+                demoInputWriting = false
+            }
+        }
+    }
+
+    /** One demo's file: true when the read-back holds [pauseGesture], false otherwise, null when adb was lost. */
+    private suspend fun writeDemoInputFile(ip: String, packageName: String, pauseGesture: Boolean): Boolean? {
+        val mkdir = adbShell(ip, DemoInputFile.mkdirCommand(packageName)) ?: return null
+        val write = adbShell(ip, DemoInputFile.writeCommand(packageName, pauseGesture)) ?: return null
+        val check = adbShell(ip, DemoInputFile.readCommand(packageName)) ?: return null
+        val read = DemoInputFile.parse(check.exitCode, check.allOutput)
+        val ok = mkdir.exitCode == 0 && write.exitCode == 0 && DemoInputFile.verified(pauseGesture, read)
+        if (!ok) fileLog("$ip $packageName 左手のメニュー操作の書き込み失敗: mkdir ${mkdir.exitCode} / 書き込み ${write.exitCode} / ${check.allOutput.trim().take(120)}")
         return ok
     }
 

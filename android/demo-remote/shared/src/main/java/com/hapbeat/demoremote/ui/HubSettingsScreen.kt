@@ -36,6 +36,7 @@ import com.hapbeat.demoremote.ControlCatalog
 import com.hapbeat.demoremote.DemoCatalog
 import com.hapbeat.demoremote.LogState
 import com.hapbeat.demoremote.RemoteViewModel
+import com.hapbeat.demoremote.adb.DemoInputFile
 import com.hapbeat.demoremote.adb.DeviceAddress
 import com.hapbeat.demoremote.adb.DeviceAddressFile
 import com.hapbeat.demoremote.data.HubSettingsAccess
@@ -46,7 +47,8 @@ import com.hapbeat.demoremote.protocol.DemoSwitchProtocol
  * The selected HMD's Hub-wide settings (what the Hub's manage screen offers besides the presets): the in-view button
  * defaults, the hand look, the narration volume, the haptics delivery, staff waiting mode and the demo tiles of the top screen. Starts from the settings last read;
  * 「Hub に保存」 (right under them) sends all of them with HUB_SETTINGS_SET and reads them again to confirm. Below a divider,
- * apart from that save: the device address, written to the demos' files over adb ([DeviceAddressSection]), and 触覚テスト.
+ * apart from that save: the device address and the left-hand menu gesture, written to the demos' files over adb
+ * ([DeviceAddressSection], [DemoInputSection]), and 触覚テスト.
  */
 @Composable
 fun HubSettingsScreen(vm: RemoteViewModel, onDone: () -> Unit) {
@@ -223,6 +225,7 @@ fun HubSettingsScreen(vm: RemoteViewModel, onDone: () -> Unit) {
             // Below: not part of 「Hub に保存」 (the device address goes to the files over adb, 触覚テスト plays at once).
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             DeviceAddressSection(vm, read)
+            DemoInputSection(vm)
             // Any Hub screen accepts it, the manage screen included; no confirmation (a staff operation).
             val hubInFront = vm.selectedQuest?.remoteState?.currentDemoId == DemoCatalog.HUB_ID
             ActionButton(
@@ -334,6 +337,49 @@ private fun DeviceAddressSection(vm: RemoteViewModel, read: HubSettingsSnapshot?
     Text(
         if (written) portText.ifEmpty { " " } else " ", Modifier.fillMaxWidth().height(20.dp), style = MaterialTheme.typography.bodySmall,
         color = if (portError) StatusRed else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/**
+ * 「左手のメニュー操作」: 有効 / 無効, written at once over adb to every demo with the shared pause ([RemoteViewModel.writeDemoInput],
+ * no dialog). The chip shown selected is what the files hold (none while not read or mixed). Fixed-height lines.
+ */
+@Composable
+private fun DemoInputSection(vm: RemoteViewModel) {
+    val summary = vm.selectedQuest?.takeIf { it.adb == AdbState.CONNECTED }?.demoInput
+    val block = vm.demoInputBlockReason
+    val canEdit = block == null && !vm.demoInputWriting
+    Text("左手のメニュー操作", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+    // Fixed line: why it cannot be written, else what the files hold now.
+    Text(
+        block ?: ("現在: " + DemoInputFile.stateText(summary)),
+        Modifier.fillMaxWidth().height(20.dp), style = MaterialTheme.typography.bodySmall,
+        color = if (block != null) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
+        maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
+    val current = summary?.takeIf { !it.mixed }?.pauseGesture
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(true to "有効", false to "無効").forEach { (value, label) ->
+            FilterChip(
+                selected = current == value, enabled = canEdit, onClick = { if (current != value) vm.writeDemoInput(value) },
+                label = { Text(label) },
+            )
+        }
+    }
+    // Fixed line: the write result ("書けた n 本 / 失敗 m 本（…）").
+    val status = vm.demoInputStatus
+    Text(
+        status?.first ?: " ", Modifier.fillMaxWidth().height(20.dp), style = MaterialTheme.typography.bodySmall,
+        color = when (status?.second) {
+            LogState.READY -> StatusGreen
+            LogState.SENT, null -> MaterialTheme.colorScheme.onSurfaceVariant
+            else -> StatusRed
+        },
+        maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
+    Text(
+        "次にデモを起動した時から効きます。無効でもコントローラーの ≡ とリモコンの「メニューを開く」は使えます（MORPH は対象外）",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 

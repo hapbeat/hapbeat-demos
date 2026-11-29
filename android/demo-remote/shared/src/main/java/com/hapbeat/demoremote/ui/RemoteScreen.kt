@@ -60,6 +60,7 @@ import com.hapbeat.demoremote.PortAction
 import com.hapbeat.demoremote.QuestState
 import com.hapbeat.demoremote.RemoteViewModel
 import com.hapbeat.demoremote.adb.BoundaryState
+import com.hapbeat.demoremote.adb.DemoInputFile
 import com.hapbeat.demoremote.adb.DeviceAddressFile
 import com.hapbeat.demoremote.adb.QuestBoundary
 import com.hapbeat.demoremote.data.HubDemo
@@ -388,6 +389,7 @@ private fun StatusTab(vm: RemoteViewModel) {
         "送り方" to vm.deliveryStatusText,
         "手の見た目" to when (state?.handStyle) { "ghost" -> "ゴースト"; "skin" -> "肌"; null -> "-"; else -> state.handStyle },
         "Hapbeat 宛先" to if (adb) DeviceAddressFile.groupStatus(quest.address) else "adb 未接続のため不明",
+        "左手メニュー" to if (adb) DemoInputFile.stateText(quest.demoInput) + "（次の起動から）" else "adb 未接続のため不明",
         "UDP 7710" to vm.portStatus.first.ifEmpty { if (quest.respondedLastRound == true) "デモが応答しています" else "-" },
     )
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp)) {
