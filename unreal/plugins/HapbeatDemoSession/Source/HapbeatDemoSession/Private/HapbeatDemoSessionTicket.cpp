@@ -107,6 +107,7 @@ namespace
             &&IsJavaName(Out.Package)&&IsJavaName(Out.Activity);
     }
     bool Fail(FString& Error,const TCHAR* Why) {Error=Why;return false;}
+    bool IsHapticsDelivery(const FString& V) {return V==TEXT("stream")||V==TEXT("fire");}
 }
 
 bool HapbeatDemoSession::IsIdentifier(const FString& Value) {return IsToken(Value,63);}
@@ -116,7 +117,7 @@ bool FHapbeatDemoSessionDescriptor::Parse(const FString& Json,FHapbeatDemoSessio
     if(!WithinBytes(Json)) return Fail(Error,TEXT("descriptor exceeds 16384 bytes"));
     FObject O;
     if(!ParseObject(Json,O)) return Fail(Error,TEXT("descriptor is not a JSON object"));
-    if(!OnlyKeys(O,{TEXT("version"),TEXT("demo_id"),TEXT("title"),TEXT("minutes"),TEXT("supports"),TEXT("options")})
+    if(!OnlyKeys(O,{TEXT("version"),TEXT("demo_id"),TEXT("title"),TEXT("minutes"),TEXT("supports"),TEXT("options"),TEXT("haptics_delivery")})
         ||!HasKeys(O,{TEXT("version"),TEXT("demo_id"),TEXT("title"),TEXT("options"),TEXT("supports")})) return Fail(Error,TEXT("descriptor fields"));
     FHapbeatDemoSessionDescriptor D;double Version=0;
     if(!GetNumber(O,TEXT("version"),Version)||Version!=1) return Fail(Error,TEXT("descriptor version"));
@@ -156,6 +157,15 @@ bool FHapbeatDemoSessionDescriptor::Parse(const FString& Json,FHapbeatDemoSessio
         }
         D.Options.Add(MoveTemp(Opt));
     }
+    if(O->Values.Contains(TEXT("haptics_delivery"))) {
+        const TArray<TSharedPtr<FJsonValue>>* Deliveries=nullptr;
+        if(!GetArray(O,TEXT("haptics_delivery"),Deliveries)||Deliveries->IsEmpty()) return Fail(Error,TEXT("descriptor haptics_delivery"));
+        for(const TSharedPtr<FJsonValue>& V:*Deliveries) {
+            if(!V.IsValid()||V->Type!=EJson::String||!IsHapticsDelivery(V->AsString())||D.HapticsDelivery.Contains(V->AsString()))
+                return Fail(Error,TEXT("descriptor haptics_delivery"));
+            D.HapticsDelivery.Add(V->AsString());
+        }
+    }
     Out=MoveTemp(D);return true;
 }
 
@@ -164,7 +174,7 @@ bool FHapbeatDemoSessionTicket::Parse(const FString& Json,FHapbeatDemoSessionTic
     if(!WithinBytes(Json)) return Fail(Error,TEXT("ticket exceeds 16384 bytes"));
     FObject O;
     if(!ParseObject(Json,O)) return Fail(Error,TEXT("ticket is not a JSON object"));
-    if(!OnlyKeys(O,{TEXT("version"),TEXT("session_id"),TEXT("index"),TEXT("haptics_ui"),TEXT("steps"),TEXT("finish"),TEXT("hand_style"),TEXT("recenter_ui"),TEXT("narration_volume")})
+    if(!OnlyKeys(O,{TEXT("version"),TEXT("session_id"),TEXT("index"),TEXT("haptics_ui"),TEXT("steps"),TEXT("finish"),TEXT("hand_style"),TEXT("recenter_ui"),TEXT("narration_volume"),TEXT("haptics_delivery")})
         ||!HasKeys(O,{TEXT("version"),TEXT("session_id"),TEXT("index"),TEXT("haptics_ui"),TEXT("steps"),TEXT("finish")})) return Fail(Error,TEXT("ticket fields"));
     FHapbeatDemoSessionTicket T;double Version=0,Index=-1;
     if(!GetNumber(O,TEXT("version"),Version)||Version!=1) return Fail(Error,TEXT("ticket version"));
@@ -182,6 +192,8 @@ bool FHapbeatDemoSessionTicket::Parse(const FString& Json,FHapbeatDemoSessionTic
             return Fail(Error,TEXT("ticket narration_volume"));
         T.NarrationVolume=static_cast<int32>(Volume);
     }
+    if(O->Values.Contains(TEXT("haptics_delivery"))
+        &&(!GetString(O,TEXT("haptics_delivery"),T.HapticsDelivery)||!IsHapticsDelivery(T.HapticsDelivery))) return Fail(Error,TEXT("ticket haptics_delivery"));
     FObject Finish;
     if(!GetObject(O,TEXT("finish"),Finish)||!ParseComponent(Finish,T.Finish)) return Fail(Error,TEXT("ticket finish"));
     const TArray<TSharedPtr<FJsonValue>>* Steps=nullptr;
@@ -238,6 +250,8 @@ FString FHapbeatDemoSessionTicket::ToJson() const
     if(!HandStyle.IsEmpty()) W->WriteValue(TEXT("hand_style"),HandStyle);
     if(bRecenterUi) W->WriteValue(TEXT("recenter_ui"),true);
     if(NarrationVolume!=DefaultNarrationVolume) W->WriteValue(TEXT("narration_volume"),NarrationVolume);
+    // haptics_delivery only as "fire", like the Hub (a runtime without it rejects a ticket that carries it).
+    if(HapticsDelivery==TEXT("fire")) W->WriteValue(TEXT("haptics_delivery"),HapticsDelivery);
     W->WriteObjectEnd();W->Close();
     return Json;
 }

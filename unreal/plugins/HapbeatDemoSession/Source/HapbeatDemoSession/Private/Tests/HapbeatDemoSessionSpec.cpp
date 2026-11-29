@@ -127,6 +127,20 @@ void FHapbeatDemoSessionSpec::Define()
             TestEqual(TEXT("gain 100"),UHapbeatDemoSessionSubsystem::NarrationGain(100),UHapbeatDemoSessionSubsystem::NarrationCalibration);
             TestEqual(TEXT("gain 0"),UHapbeatDemoSessionSubsystem::NarrationGain(0),0.f);
         });
+        It(TEXT("reads haptics_delivery, hands it on and writes it only as fire"),[this]()
+        {
+            FHapbeatDemoSessionTicket T;FString Error;
+            TestTrue(TEXT("without it"),FHapbeatDemoSessionTicket::Parse(Ticket,T,Error));
+            TestEqual(TEXT("default stream"),T.HapticsDelivery,FString(TEXT("stream")));
+            TestTrue(TEXT("with stream"),FHapbeatDemoSessionTicket::Parse(With(TEXT("\"haptics_ui\":false,"),TEXT("\"haptics_ui\":false,\"haptics_delivery\":\"stream\",")),T,Error));
+            TestFalse(TEXT("stream is not written"),T.MakeNext(false,false).ToJson().Contains(TEXT("haptics_delivery")));
+            TestTrue(TEXT("with fire"),FHapbeatDemoSessionTicket::Parse(With(TEXT("\"haptics_ui\":false,"),TEXT("\"haptics_ui\":false,\"haptics_delivery\":\"fire\",")),T,Error));
+            FHapbeatDemoSessionTicket Next;
+            TestTrue(TEXT("next parses"),FHapbeatDemoSessionTicket::Parse(T.MakeNext(false,false).ToJson(),Next,Error));
+            TestEqual(TEXT("fire carried over"),Next.HapticsDelivery,FString(TEXT("fire")));
+            for(const TCHAR* Bad:{TEXT("\"Fire\""),TEXT("\"clip\""),TEXT("1"),TEXT("true")})
+                TestFalse(FString::Printf(TEXT("haptics_delivery %s"),Bad),FHapbeatDemoSessionTicket::Parse(With(TEXT("\"haptics_ui\":false,"),FString::Printf(TEXT("\"haptics_ui\":false,\"haptics_delivery\":%s,"),Bad)),T,Error));
+        });
         It(TEXT("rejects tickets that break the schema"),[this]()
         {
             const TArray<FString> Bad={
@@ -225,6 +239,17 @@ void FHapbeatDemoSessionSpec::Define()
             TestTrue(TEXT("volley"),FHapbeatDemoSessionDescriptor::Parse(Volley,D,Error));
             TestEqual(TEXT("volley options"),D.Options.Num(),3);
             TestEqual(TEXT("when"),D.Options[1].WhenOption,FString(TEXT("scene")));
+            TestFalse(TEXT("no haptics_delivery key"),D.AcceptsHapticsDelivery());
+        });
+        It(TEXT("reads haptics_delivery"),[this]()
+        {
+            FHapbeatDemoSessionDescriptor D;FString Error;
+            const FString With=FString(Trex).Replace(TEXT("\"minutes\""),TEXT("\"haptics_delivery\":[\"stream\"],\"minutes\""));
+            TestTrue(TEXT("stream only"),FHapbeatDemoSessionDescriptor::Parse(With,D,Error));
+            TestTrue(TEXT("accepts the field"),D.AcceptsHapticsDelivery());TestFalse(TEXT("no fire"),D.SupportsFireDelivery());
+            TestTrue(TEXT("fire"),FHapbeatDemoSessionDescriptor::Parse(With.Replace(TEXT("[\"stream\"]"),TEXT("[\"stream\",\"fire\"]")),D,Error)&&D.SupportsFireDelivery());
+            for(const TCHAR* Bad:{TEXT("[]"),TEXT("[\"clip\"]"),TEXT("[\"fire\",\"fire\"]"),TEXT("\"fire\""),TEXT("[1]")})
+                TestFalse(FString::Printf(TEXT("haptics_delivery %s"),Bad),FHapbeatDemoSessionDescriptor::Parse(With.Replace(TEXT("[\"stream\"]"),Bad),D,Error));
         });
         It(TEXT("rejects invalid descriptors"),[this]()
         {

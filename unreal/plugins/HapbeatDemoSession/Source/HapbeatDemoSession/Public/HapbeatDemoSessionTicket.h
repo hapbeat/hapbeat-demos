@@ -27,6 +27,13 @@ struct HAPBEATDEMOSESSION_API FHapbeatDemoSessionDescriptor
     double Minutes=0;
     bool bHapticsToggle=false;
     TArray<FHapbeatDemoSessionOption> Options;
+    /**
+     * Optional `haptics_delivery` ("stream" / "fire", distinct), empty when omitted (specs/demo-session.md, 触覚の送り方).
+     * The key present means this runtime accepts a ticket that carries `haptics_delivery`; "fire" listed means it uses fire.
+     */
+    TArray<FString> HapticsDelivery;
+    bool AcceptsHapticsDelivery() const {return HapticsDelivery.Num()>0;}
+    bool SupportsFireDelivery() const {return HapticsDelivery.Contains(TEXT("fire"));}
     static bool Parse(const FString& Json,FHapbeatDemoSessionDescriptor& Out,FString& OutError);
 };
 struct FHapbeatDemoSessionComponent
@@ -53,6 +60,8 @@ struct HAPBEATDEMOSESSION_API FHapbeatDemoSessionTicket
     /** Optional `narration_volume` (0-100 in steps of 10; omitted = DefaultNarrationVolume). Carried over the session. */
     int32 NarrationVolume=50;
     static constexpr int32 DefaultNarrationVolume=50;
+    /** Optional `haptics_delivery` ("stream" / "fire"; omitted = "stream"). Carried over the session, written only as "fire". */
+    FString HapticsDelivery=TEXT("stream");
     TArray<FHapbeatDemoSessionStep> Steps;
     FHapbeatDemoSessionComponent Finish;
     /** Schema validation only (does not check the demo_id of steps[index]). */

@@ -93,6 +93,14 @@ public:
     FString GetOption(const FString& Id) const {return Options.FindRef(Id);}
     int32 GetStepIndex() const {return bSessionActive?Ticket.Index:0;}
     int32 GetStepCount() const {return bSessionActive?Ticket.Steps.Num():0;}
+    /**
+     * How this runtime sends its haptics (specs/demo-session.md, 触覚の送り方): "fire" only in session mode with a fire
+     * ticket and a descriptor that lists "fire", else "stream". Read only for now (the Unreal SDK is connected later).
+     */
+    FString GetHapticsDelivery() const
+    {
+        return bSessionActive&&bHasDescriptor&&Descriptor.SupportsFireDelivery()&&Ticket.HapticsDelivery==TEXT("fire")?TEXT("fire"):TEXT("stream");
+    }
 
     /**
      * Session mode only: shows the completion panel (at the world's UHapbeatDemoSessionPanelAnchor, else in front
