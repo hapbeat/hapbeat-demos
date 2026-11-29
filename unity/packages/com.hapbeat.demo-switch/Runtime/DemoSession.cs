@@ -163,8 +163,9 @@ namespace Hapbeat.DemoSwitch
                     delivery = ticket.HapticsDelivery;
                     StoreHapticsDelivery(descriptor, ticket.HapticsDelivery, _deviceOptionStore);
                 }
-                else if (ticket.HapticsDelivery == DemoHapticsDelivery.Fire)
-                    warnings.Add("haptics_delivery fire ignored: the descriptor does not declare fire.");
+                else if (ticket.HapticsDelivery == DemoHapticsDelivery.Fire && !descriptor.AcceptsHapticsDelivery)
+                    warnings.Add("haptics_delivery fire ignored: the descriptor has no haptics_delivery.");
+                // A `["stream"]` descriptor takes the validated value and keeps streaming (contracts demo-session.md 触覚の送り方).
             }
             else
             {

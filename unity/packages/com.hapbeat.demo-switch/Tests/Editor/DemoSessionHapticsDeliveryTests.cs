@@ -14,6 +14,7 @@ namespace Hapbeat.DemoSwitch.Tests
     {
         // hapbeat-contracts fixtures/sample-demo-session.json descriptor_fire.
         const string FireDescriptor = @"{""version"":1,""demo_id"":""fps"",""title"":{""ja"":""FPS"",""en"":""FPS""},""minutes"":3,""supports"":{""haptics_toggle"":true},""haptics_delivery"":[""stream"",""fire""],""options"":[]}";
+        const string StreamOnlyDescriptor = @"{""version"":1,""demo_id"":""fps"",""title"":{""ja"":""FPS""},""supports"":{""haptics_toggle"":true},""haptics_delivery"":[""stream""],""options"":[]}";
         const string StreamDescriptor = @"{""version"":1,""demo_id"":""fps"",""title"":{""ja"":""FPS""},""supports"":{""haptics_toggle"":true},""options"":[]}";
 
         static string Ticket(string delivery = null) => @"{""version"":1,""session_id"":""7c21d0e94f3a8b65"",""index"":0,""haptics_ui"":false,""steps"":[" +
@@ -74,10 +75,13 @@ namespace Hapbeat.DemoSwitch.Tests
         {
             Assert.That(DemoSessionDescriptor.TryParse(FireDescriptor, out var descriptor, out var error), Is.True, error);
             Assert.That(descriptor.SupportsFireDelivery, Is.True);
+            Assert.That(descriptor.AcceptsHapticsDelivery, Is.True);
             Assert.That(DemoSessionDescriptor.TryParse(StreamDescriptor, out descriptor, out error), Is.True, error);
             Assert.That(descriptor.SupportsFireDelivery, Is.False);
-            Assert.That(DemoSessionDescriptor.TryParse(FireDescriptor.Replace(@"[""stream"",""fire""]", @"[""stream""]"), out descriptor, out error), Is.True, error);
+            Assert.That(descriptor.AcceptsHapticsDelivery, Is.False, "No key: a runtime that rejects the field.");
+            Assert.That(DemoSessionDescriptor.TryParse(StreamOnlyDescriptor, out descriptor, out error), Is.True, error);
             Assert.That(descriptor.SupportsFireDelivery, Is.False);
+            Assert.That(descriptor.AcceptsHapticsDelivery, Is.True, "[\"stream\"]: accepts the field, always streams.");
             foreach (var bad in new[] { "[]", @"[""clip""]", @"[""fire"",""fire""]", @"""fire""", "[1]", "null" })
                 Assert.That(DemoSessionDescriptor.TryParse(FireDescriptor.Replace(@"[""stream"",""fire""]", bad), out _, out _), Is.False, bad);
         }
@@ -137,6 +141,17 @@ namespace Hapbeat.DemoSwitch.Tests
             Launch(Ticket("fire"));
             Assert.That(DemoSession.IsActive, Is.True);
             Assert.That(DemoSession.HapticsDelivery, Is.Null);
+            Assert.That(_store.TryGet("fps", DemoSession.HapticsDeliveryStoreId, out _), Is.False);
+            Assert.That(_changes, Is.Empty);
+        }
+
+        [Test]
+        public void AStreamOnlyDemoAcceptsFireAndKeepsStreaming()
+        {
+            _platform.Descriptor = StreamOnlyDescriptor;
+            Launch(Ticket("fire"));
+            Assert.That(DemoSession.IsActive, Is.True, "The ticket is accepted.");
+            Assert.That(DemoSession.HapticsDelivery, Is.Null, "Nothing is applied or kept.");
             Assert.That(_store.TryGet("fps", DemoSession.HapticsDeliveryStoreId, out _), Is.False);
             Assert.That(_changes, Is.Empty);
         }

@@ -77,8 +77,9 @@ namespace Hapbeat.DemoSwitch
         public const string FileName = "hapbeat-demo-session.json";
 
         public DemoSessionDescriptor(string demoId, DemoSessionLabel title, double? minutes, bool supportsHapticsToggle,
-            IReadOnlyList<DemoSessionOption> options, bool supportsFireDelivery = false)
+            IReadOnlyList<DemoSessionOption> options, bool supportsFireDelivery = false, bool acceptsHapticsDelivery = false)
         {
+            AcceptsHapticsDelivery = acceptsHapticsDelivery || supportsFireDelivery;
             DemoId = demoId;
             Title = title;
             Minutes = minutes;
@@ -92,8 +93,13 @@ namespace Hapbeat.DemoSwitch
         public double? Minutes { get; }
         public bool SupportsHapticsToggle { get; }
         public IReadOnlyList<DemoSessionOption> Options { get; }
-        /// <summary>`haptics_delivery` lists `fire`: the demo may receive a `fire` ticket (contracts demo-session.md 触覚の送り方).</summary>
+        /// <summary>`haptics_delivery` lists `fire`: the demo uses a `fire` ticket (contracts demo-session.md 触覚の送り方).</summary>
         public bool SupportsFireDelivery { get; }
+        /// <summary>
+        /// The descriptor has the `haptics_delivery` key (any value): the runtime accepts a ticket that carries it. Without the key
+        /// it is treated as a runtime that rejects such a ticket.
+        /// </summary>
+        public bool AcceptsHapticsDelivery { get; }
 
         public DemoSessionOption FindOption(string id) => Options.FirstOrDefault(o => string.Equals(o.Id, id, StringComparison.Ordinal));
 
@@ -176,8 +182,10 @@ namespace Hapbeat.DemoSwitch
                     if (option.WhenOptionId != null && (option.WhenOptionId == option.Id || options.All(o => o.Id != option.WhenOptionId)))
                         return Fail("Option '" + option.Id + "' has an unresolved when reference.", out error);
                 var supportsFire = false;
+                var acceptsDelivery = false;
                 if (root.TryGetValue("haptics_delivery", StringComparison.Ordinal, out var deliveryToken))
                 {
+                    acceptsDelivery = true;
                     if (!(deliveryToken is JArray deliveries) || deliveries.Count < 1) return Fail("haptics_delivery must be a non-empty array.", out error);
                     var seen = new HashSet<DemoHapticsDelivery>();
                     foreach (var item in deliveries)
@@ -185,7 +193,7 @@ namespace Hapbeat.DemoSwitch
                             return Fail("haptics_delivery must hold distinct \"stream\" / \"fire\" values.", out error);
                     supportsFire = seen.Contains(DemoHapticsDelivery.Fire);
                 }
-                descriptor = new DemoSessionDescriptor(demoId, title, minutes, hapticsToggle, options, supportsFire);
+                descriptor = new DemoSessionDescriptor(demoId, title, minutes, hapticsToggle, options, supportsFire, acceptsDelivery);
                 error = null;
                 return true;
             }
