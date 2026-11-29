@@ -142,9 +142,13 @@ class Writer:
         self.changed = []
 
     def write(self, path, data):
-        data = data.encode('utf-8') if isinstance(data, str) else data
-        if path.exists() and path.read_bytes() == data:
-            return
+        text = isinstance(data, str)
+        data = data.encode('utf-8') if text else data
+        if path.exists():
+            current = path.read_bytes()
+            # A checkout with core.autocrlf has CRLF in text files that git stores with LF.
+            if current == data or (text and current.replace(b'\r\n', b'\n') == data):
+                return
         self.changed.append(path)
         if not self.check:
             path.parent.mkdir(parents=True, exist_ok=True)
