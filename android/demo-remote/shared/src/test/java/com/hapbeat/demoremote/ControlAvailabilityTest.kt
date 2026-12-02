@@ -56,26 +56,28 @@ class ControlAvailabilityTest {
 
     @Test
     fun hapticsTestOnEveryHubScreen() {
-        assertNotNull(reason("haptics_test", null))
-        assertNotNull(reason("haptics_test", state()))
-        assertNull(reason("haptics_test", state(demo = DemoCatalog.HUB_ID, screen = "main")))
-        assertNull(reason("haptics_test", state(demo = DemoCatalog.HUB_ID, screen = "manage")))
-        assertNull(reason("haptics_test", state(demo = DemoCatalog.HUB_ID, screen = "completion")))
-        assertNull(reason("haptics_test", state(demo = DemoCatalog.HUB_ID)))
-        assertEquals(DemoCatalog.HUB_ID, action("haptics_test").demoId)
-        assertEquals(ControlCatalog.hubHapticsTest, action("haptics_test"))
+        val test = ControlCatalog.hubHapticsTest
+        assertNotNull(ControlCatalog.unavailableReason(test, null))
+        assertNotNull(ControlCatalog.unavailableReason(test, state()))
+        assertNull(ControlCatalog.unavailableReason(test, state(demo = DemoCatalog.HUB_ID, screen = "main")))
+        assertNull(ControlCatalog.unavailableReason(test, state(demo = DemoCatalog.HUB_ID, screen = "manage")))
+        assertNull(ControlCatalog.unavailableReason(test, state(demo = DemoCatalog.HUB_ID, screen = "completion")))
+        assertNull(ControlCatalog.unavailableReason(test, state(demo = DemoCatalog.HUB_ID)))
+        assertEquals("haptics_test", test.action)
+        assertEquals(DemoCatalog.HUB_ID, test.demoId)
     }
 
     @Test
     fun otherActionsDoNotDependOnState() {
-        assertNull(ControlCatalog.unavailableReason(ControlCatalog.recenter, null))
+        assertNull(reason("recenter", null))
         assertNull(reason("menu_open", null))
     }
 
     @Test
-    fun recenterIsInTheHeaderOnly() {
-        assertEquals("recenter", ControlCatalog.recenter.action)
-        assertTrue(ControlCatalog.groups.flatMap { it.actions }.none { it.action == "recenter" })
+    fun hapticsTestIsInTheHeaderAndRecenterInProgress() {
+        // 0.1.0-d14: 触覚テスト is in the header (not in a group), 視線リセット moved to 進行 on the 操作 tab.
+        assertTrue(ControlCatalog.groups.flatMap { it.actions }.none { it.action == "haptics_test" })
+        assertEquals(ControlCatalog.recenter, ControlCatalog.groups.single { it.title == "進行" }.actions.single { it.action == "recenter" })
     }
 
     @Test

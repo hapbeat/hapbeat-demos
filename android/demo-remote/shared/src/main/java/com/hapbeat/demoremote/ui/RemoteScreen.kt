@@ -877,8 +877,10 @@ private fun LogRow(entry: LogEntry) {
 
 /**
  * The header above the mirror: the four actions used most during a demo stay one tap away whatever tab is open, as 2 x 2
- * compact buttons (back to the Hub, the shared pause, 視線リセット, the Hub's settings) with the mirror switch on the right.
- * Two compact rows are as tall as the d9 header (one row plus the mirror line); the route and 再試行 are on the mirror.
+ * compact buttons (back to the Hub, the shared pause, 触覚テスト, the Hub's settings) with the mirror switch on the right.
+ * 0.1.0-d14: 触覚テスト took 視線リセット's place (now in 進行 on the 操作 tab). 触覚テスト needs the Hub in front, like on
+ * the 操作 tab; the result is in the log. Two compact rows are as tall as the d9 header (one row plus the mirror line);
+ * the route and 再試行 are on the mirror.
  */
 @Composable
 private fun MirrorHeader(vm: RemoteViewModel, onOpenHubSettings: () -> Unit) {
@@ -892,9 +894,10 @@ private fun MirrorHeader(vm: RemoteViewModel, onOpenHubSettings: () -> Unit) {
                     ) { vm.sendControl(ControlCatalog.menuOpen) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ActionButton(
-                        ControlCatalog.recenter.label, enabled = vm.demoSwitchBlockReason == null, modifier = Modifier.weight(1f), compact = true,
-                    ) { vm.sendControl(ControlCatalog.recenter) }
+                    val test = ControlCatalog.hubHapticsTest
+                    val testAllowed = vm.demoSwitchBlockReason == null &&
+                        ControlCatalog.unavailableReason(test, vm.selectedQuest?.remoteState) == null
+                    ActionButton("触覚テスト", enabled = testAllowed, modifier = Modifier.weight(1f), compact = true) { vm.sendControl(test) }
                     ActionButton(
                         "Hub の設定", enabled = vm.selectedQuest != null, modifier = Modifier.weight(1f), outlined = true, compact = true,
                     ) { onOpenHubSettings() }

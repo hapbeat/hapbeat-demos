@@ -260,10 +260,13 @@ data class ControlGroup(val title: String, val actions: List<ControlAction>, val
 object ControlCatalog {
     val menuOpen = ControlAction("メニューを開く", "menu_open")
 
-    /** CONTROL `recenter`: in the header (the action used most), not in a group. */
+    /** CONTROL `recenter`: in 進行 on the 操作 tab (0.1.0-d14: little used at XR Kaigi 2026, so out of the header). */
     val recenter = ControlAction("視線リセット", "recenter")
 
-    /** CONTROL `haptics_test`: the Hub plays 100 Hz for 1 s to the HMD's Hapbeat address (any Hub screen). */
+    /**
+     * CONTROL `haptics_test`: the Hub plays 100 Hz for 1 s to the HMD's Hapbeat address (any Hub screen). In the header
+     * (0.1.0-d14, used often at XR Kaigi 2026) and on the Hub settings screen, not in a group.
+     */
     val hubHapticsTest = ControlAction("触覚テスト（100 Hz・1 秒）", "haptics_test", demoId = DemoCatalog.HUB_ID)
 
     val groups: List<ControlGroup> = listOf(
@@ -273,6 +276,7 @@ object ControlCatalog {
             menuOpen,
             ControlAction("メニューを閉じる", "menu_close"),
             ControlAction("次へ", "session_next"),
+            recenter,
         ), stateful = true),
         ControlGroup("触覚", listOf(
             ControlAction("触覚 ON", "haptics_on"),
@@ -291,7 +295,6 @@ object ControlCatalog {
         ControlGroup("Hub", listOf(
             ControlAction("トップへ", "hub_top", demoId = DemoCatalog.HUB_ID),
             ControlAction("最初から（同じプラン）", "hub_replay", demoId = DemoCatalog.HUB_ID),
-            hubHapticsTest,
         ), stateful = true),
         ControlGroup("Volley", listOf(
             // Same IDs as the Volley descriptor's scenes (block is its default).
