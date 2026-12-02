@@ -878,8 +878,8 @@ private fun LogRow(entry: LogEntry) {
 /**
  * The header above the mirror: the four actions used most during a demo stay one tap away whatever tab is open, as 2 x 2
  * compact buttons (back to the Hub, the shared pause, 触覚テスト, the Hub's settings) with the mirror switch on the right.
- * 0.1.0-d14: 触覚テスト took 視線リセット's place (now in 進行 on the 操作 tab). 触覚テスト needs the Hub in front, like on
- * the 操作 tab; the result is in the log. Two compact rows are as tall as the d9 header (one row plus the mirror line);
+ * 0.1.0-d14: 触覚テスト took 視線リセット's place (now in 進行 on the 操作 tab). 触覚テスト needs the Hub in front; from
+ * 0.1.0-d15 it plays neck, right wrist, left wrist one by one and its label names the one playing; results are in the log. Two compact rows are as tall as the d9 header (one row plus the mirror line);
  * the route and 再試行 are on the mirror.
  */
 @Composable
@@ -897,7 +897,12 @@ private fun MirrorHeader(vm: RemoteViewModel, onOpenHubSettings: () -> Unit) {
                     val test = ControlCatalog.hubHapticsTest
                     val testAllowed = vm.demoSwitchBlockReason == null &&
                         ControlCatalog.unavailableReason(test, vm.selectedQuest?.remoteState) == null
-                    ActionButton("触覚テスト", enabled = testAllowed, modifier = Modifier.weight(1f), compact = true) { vm.sendControl(test) }
+                    // While it plays, the button names the position (same size: nothing moves). A press restarts from the neck.
+                    val playing = vm.hapticsTestStep
+                    ActionButton(
+                        if (playing == null) "触覚テスト" else "触覚: ${playing.label}", enabled = testAllowed,
+                        modifier = Modifier.weight(1f), compact = true,
+                    ) { vm.sendHubHapticsTest() }
                     ActionButton(
                         "Hub の設定", enabled = vm.selectedQuest != null, modifier = Modifier.weight(1f), outlined = true, compact = true,
                     ) { onOpenHubSettings() }

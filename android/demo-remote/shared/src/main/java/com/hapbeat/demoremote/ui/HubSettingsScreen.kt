@@ -228,8 +228,9 @@ fun HubSettingsScreen(vm: RemoteViewModel, onDone: () -> Unit) {
             DemoInputSection(vm)
             // Any Hub screen accepts it, the manage screen included; no confirmation (a staff operation).
             val hubInFront = vm.selectedQuest?.remoteState?.currentDemoId == DemoCatalog.HUB_ID
+            val playing = vm.hapticsTestStep
             ActionButton(
-                ControlCatalog.hubHapticsTest.label,
+                if (playing == null) ControlCatalog.hubHapticsTest.label else "触覚テスト: ${playing.label}を再生中",
                 enabled = vm.demoSwitchBlockReason == null && hubInFront,
                 modifier = Modifier.fillMaxWidth(),
                 outlined = true,

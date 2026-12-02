@@ -167,6 +167,9 @@ object DemoSwitchProtocol {
         "hand_style_ghost", "hand_style_skin", "session_next", "session_retry", "hub_top", "hub_replay", "haptics_test",
     )
 
+    /** CONTROL `haptics_test` `scene_id`: one position of the headset's address (empty: the whole address). */
+    val HAPTICS_TEST_POSITIONS = setOf("neck", "right_wrist", "left_wrist")
+
     private const val HEADER = "HAPBEAT-DEMO-SWITCH/1\n"
     private val IDENTIFIER = Regex("^[a-z0-9][a-z0-9._-]{0,63}$")
     private val NONCE = Regex("^[0-9a-f]{16}$")
@@ -513,7 +516,8 @@ object DemoSwitchProtocol {
                 val action = stringField(obj, "action")?.takeIf { it in CONTROL_ACTIONS } ?: return null
                 val sceneId = stringField(obj, "scene_id") ?: return null
                 if (action == "scene" && !isIdentifier(sceneId)) return null
-                if (action != "scene" && sceneId.isNotEmpty()) return null
+                if (action == "haptics_test" && sceneId.isNotEmpty() && sceneId !in HAPTICS_TEST_POSITIONS) return null
+                if (action != "scene" && action != "haptics_test" && sceneId.isNotEmpty()) return null
                 DemoSwitchMessage.Control(
                     controllerId, seqField(obj) ?: return null, identifierField(obj, "demo_id") ?: return null, action, sceneId, auth,
                 )

@@ -264,10 +264,14 @@ object ControlCatalog {
     val recenter = ControlAction("視線リセット", "recenter")
 
     /**
-     * CONTROL `haptics_test`: the Hub plays 100 Hz for 1 s to the HMD's Hapbeat address (any Hub screen). In the header
-     * (0.1.0-d14, used often at XR Kaigi 2026) and on the Hub settings screen, not in a group.
+     * CONTROL `haptics_test` (any Hub screen). In the header (0.1.0-d14, used often at XR Kaigi 2026) and on the Hub settings
+     * screen, not in a group. From 0.1.0-d15 a press plays the positions one by one ([HapticsTestSequence], [hubHapticsTestAt]).
      */
-    val hubHapticsTest = ControlAction("触覚テスト（100 Hz・1 秒）", "haptics_test", demoId = DemoCatalog.HUB_ID)
+    val hubHapticsTest = ControlAction("触覚テスト（首 → 右手 → 左手）", "haptics_test", demoId = DemoCatalog.HUB_ID)
+
+    /** One position of the 触覚テスト: 100 Hz for 0.6 s to that position of the HMD's Hapbeat address only. */
+    fun hubHapticsTestAt(step: HapticsTestStep) =
+        ControlAction("触覚テスト（${step.label}）", "haptics_test", step.position, DemoCatalog.HUB_ID)
 
     val groups: List<ControlGroup> = listOf(
         ControlGroup("進行", listOf(

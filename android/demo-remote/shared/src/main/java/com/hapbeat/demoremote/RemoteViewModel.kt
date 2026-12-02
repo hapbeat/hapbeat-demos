@@ -230,8 +230,11 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
     /** Progress / result of the Hub settings screen's HUB_SETTINGS_SET (text, state); null before saving. */
     var hubSettingsSaveStatus by mutableStateOf<Pair<String, LogState>?>(null); private set
     var hubSettingsSaving by mutableStateOf(false); private set
-    /** Progress / result of the Hub settings screen's 触覚テスト (text, state); null before sending. */
+    /** Progress / result of the 触覚テスト (text, state), shown on the Hub settings screen; null before sending. */
     var hubHapticsTestStatus by mutableStateOf<Pair<String, LogState>?>(null); private set
+    /** The position the 触覚テスト is playing now (shown on its buttons); null when none. */
+    var hapticsTestStep by mutableStateOf<HapticsTestStep?>(null); private set
+    private val hapticsTest = HapticsTestSequence(scope, ::sendHapticsTestStep, { hapticsTestStep = it })
     /** 「書き込む」 of the device address is running on the selected HMD. */
     var deviceAddressWriting by mutableStateOf(false); private set
     /** Progress / result of the last device address write on the selected HMD (text, state); null before writing. */
@@ -974,7 +977,10 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
      * Confirms the foreground demo with a unicast DISCOVER first (spec), then sends CONTROL to it. [listener] receives
      * the result as the log shows it, also when the CONTROL is not sent.
      */
-    fun sendControl(control: ControlAction, listener: ((LogState, String) -> Unit)? = null) {
+    fun sendControl(control: ControlAction, listener: ((LogState, String) -> Unit)? = null) = sendControl(control, NO_RESPONSE_TEXT, listener)
+
+    /** [noResponse]: the log's text when the demo does not answer in time. */
+    private fun sendControl(control: ControlAction, noResponse: String, listener: ((LogState, String) -> Unit)?) {
         val quest = selectedQuest ?: return
         val config = authConfig
         if (!config.canSend) return
@@ -1005,7 +1011,7 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
             }
             val payload = DemoSwitchProtocol.buildControl(controllerId, seq, current, control.action, control.sceneId, config)
             val timeout = if (control.action in ControlCatalog.LAUNCHING_ACTIONS) SWITCH_TIMEOUT_MS else CONTROL_TIMEOUT_MS
-            send(quest, seq, current, "${control.label}（${DemoCatalog.labelFor(current)}）", payload, timeout, control.action, listener)
+            send(quest, seq, current, "${control.label}（${DemoCatalog.labelFor(current)}）", payload, timeout, control.action, noResponse, listener)
         }
     }
 
@@ -1015,17 +1021,29 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
     }
 
     /**
-     * The Hub settings screen's 触覚テスト: CONTROL `haptics_test` to the selected HMD's Hub (it plays 100 Hz for 1 s to its
-     * Hapbeat address). The result shows on that screen and in the log; no confirmation (a staff operation).
+     * The 触覚テスト (header and Hub settings screen): CONTROL `haptics_test` to the selected HMD's Hub once per position, neck,
+     * right wrist, left wrist ([HapticsTestSequence]: 0.6 s each, 0.3 s apart), so that staff hear which device answers. A
+     * press while it runs starts again from the neck. The result shows on the Hub settings screen and in the log; no
+     * confirmation (a staff operation).
      */
     fun sendHubHapticsTest() {
         if (selectedQuest == null || !authConfig.canSend) return
-        hubHapticsTestStatus = "送信中…" to LogState.SENT
-        sendControl(ControlCatalog.hubHapticsTest) { state, detail ->
+        hapticsTest.start()
+    }
+
+    private fun sendHapticsTestStep(step: HapticsTestStep) {
+        val number = HapticsTestSequence.STEPS.indexOf(step) + 1
+        val total = HapticsTestSequence.STEPS.size
+        hubHapticsTestStatus = "${step.label}を鳴らしています（$number / $total）" to LogState.SENT
+        sendControl(ControlCatalog.hubHapticsTestAt(step), HAPTICS_TEST_NO_RESPONSE) { state, detail ->
+            // A late result of an earlier step does not overwrite what the run shows now, except an error.
+            val now = hapticsTestStep
+            if (state != LogState.ERROR && state != LogState.NO_RESPONSE && now != null && now != step) return@sendControl
             hubHapticsTestStatus = when (state) {
-                LogState.ACK -> "Hub が受け付けました…" to state
-                LogState.READY -> "Hub が触覚を送りました（100 Hz・1 秒、この HMD の宛先へ）" to state
-                else -> detail to state
+                LogState.ACK -> "${step.label}: Hub が受け付けました（$number / $total）" to state
+                LogState.READY -> if (number == total) "首 → 右手 → 左手 を鳴らしました（各 0.6 秒、この HMD の宛先へ）" to state
+                    else "${step.label}: Hub が触覚を送りました（$number / $total）" to state
+                else -> "${step.label}: $detail" to state
             }
         }
     }
@@ -1069,7 +1087,7 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
 
     private suspend fun send(
         quest: QuestState, seq: Long, demoId: String, content: String, payload: String, timeoutMs: Long, action: String,
-        listener: ((LogState, String) -> Unit)? = null,
+        noResponse: String = NO_RESPONSE_TEXT, listener: ((LogState, String) -> Unit)? = null,
     ) {
         val logId = addLog(quest.label, content, seq, LogState.SENT)
         val command = PendingCommand(seq, demoId, quest.ip, logId, action, listener = listener)
@@ -1084,8 +1102,8 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
             delay(timeoutMs)
             if (!command.terminal) {
                 command.terminal = true
-                updateLog(logId) { it.copy(state = LogState.NO_RESPONSE, detail = "応答なし") }
-                listener?.invoke(LogState.NO_RESPONSE, "応答なし")
+                updateLog(logId) { it.copy(state = LogState.NO_RESPONSE, detail = noResponse) }
+                listener?.invoke(LogState.NO_RESPONSE, noResponse)
             }
             pending.remove(seq)
         }
@@ -2795,6 +2813,9 @@ class RemoteViewModel(val platform: RemotePlatform, private val scope: Coroutine
         const val DISCOVERY_INTERVAL_MS = 5_000L
         const val DISCOVERY_WINDOW_MS = 700L
         const val CONTROL_TIMEOUT_MS = 5_000L
+        const val NO_RESPONSE_TEXT = "応答なし"
+        /** A Hub from before positions drops a positional haptics_test without a reply (contracts demo-switch-control.md). */
+        const val HAPTICS_TEST_NO_RESPONSE = "応答なし（Hub が場所ごとの触覚テストに未対応の古い版かもしれません。Hub を 0.1.0-d23 以降に更新してください）"
         const val SWITCH_TIMEOUT_MS = 20_000L
         const val BATTERY_INTERVAL_MS = 30_000L
         /** Shell keepalive while adb is connected: keeps the Quest's Wi-Fi out of power save. */
