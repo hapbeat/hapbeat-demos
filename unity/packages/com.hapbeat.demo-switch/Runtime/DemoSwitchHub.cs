@@ -160,10 +160,11 @@ namespace Hapbeat.DemoSwitch
 
         /// <summary>
         /// CONTROL `haptics_test` (every screen, the manage screen included): the manage screen's 触覚テスト, a 100 Hz sine for 1 s
-        /// at a fixed moderate level to this headset's device address. True once the tone is handed to the Hapbeat SDK (not when
-        /// it ends); false with the error when the SDK did not take it.
+        /// at a fixed moderate level to this headset's device address. <paramref name="position"/>: empty for the whole address,
+        /// or one of <see cref="DemoSwitchProtocol.HapticsTestPositions"/> for a 0.6 s tone to that position only. True once the
+        /// tone is handed to the Hapbeat SDK (not when it ends); false with the error when the SDK did not take it.
         /// </summary>
-        bool TryPlayHapticsTest(out string error);
+        bool TryPlayHapticsTest(string position, out string error);
     }
 
     /// <summary>STATE `screen` values (contracts: State query).</summary>

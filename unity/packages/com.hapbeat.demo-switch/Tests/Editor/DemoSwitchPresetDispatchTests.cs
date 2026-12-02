@@ -35,14 +35,15 @@ namespace Hapbeat.DemoSwitch.Tests
         static string DemoSettingsSet(long seq, string target = "boxing", string settings = "{\"haptics_db\":\"4\"}") =>
             "{\"version\":1,\"type\":\"DEMO_SETTINGS_SET\",\"controller_id\":\"remote-pixel\",\"seq\":" + seq + ",\"demo_id\":\"demo_hub\",\"target\":\"" + target + "\",\"settings\":" + settings + "}";
 
-        static string Control(long seq, string action, string demoId = DemoSwitchSettings.HubDemoId) =>
-            "{\"version\":1,\"type\":\"CONTROL\",\"controller_id\":\"remote-pixel\",\"seq\":" + seq + ",\"demo_id\":\"" + demoId + "\",\"action\":\"" + action + "\",\"scene_id\":\"\"}";
+        static string Control(long seq, string action, string demoId = DemoSwitchSettings.HubDemoId, string sceneId = "") =>
+            "{\"version\":1,\"type\":\"CONTROL\",\"controller_id\":\"remote-pixel\",\"seq\":" + seq + ",\"demo_id\":\"" + demoId + "\",\"action\":\"" + action + "\",\"scene_id\":\"" + sceneId + "\"}";
 
         sealed class FakeHost : IDemoSwitchHubHost
         {
             public bool Busy, Stores = true, Installed = true, Starts = true, HapticsSdk = true;
             public DemoSwitchPresetCheck Check = DemoSwitchPresetCheck.Ok;
             public int Stored, Started, SettingsStored, TopShown, Replayed, HapticsTests, DemoSettingsStored;
+            public readonly List<string> HapticsTestPositions = new List<string>();
             public IReadOnlyDictionary<string, string> StoredDemoSettings;
             public string StoredName;
             public string Screen = DemoSwitchScreens.Main;
@@ -109,10 +110,11 @@ namespace Hapbeat.DemoSwitch.Tests
                 return true;
             }
             public bool HasHapticsTest => HapticsSdk;
-            public bool TryPlayHapticsTest(out string error)
+            public bool TryPlayHapticsTest(string position, out string error)
             {
                 error = null;
                 HapticsTests++;
+                HapticsTestPositions.Add(position);
                 return true;
             }
             public DemoSwitchPreset ReadPreset(int number) =>
@@ -571,6 +573,29 @@ namespace Hapbeat.DemoSwitch.Tests
             ExpectStatus("ACK", "ok");
             Assert.That(host.HapticsTests, Is.EqualTo(1), "Played on the application thread right after ACK, on the manage screen too.");
             Assert.That(host.CurrentScreen, Is.EqualTo(DemoSwitchScreens.Manage), "The screen stays.");
+        }
+
+        [Test]
+        public void HapticsTestPassesItsPositionToTheHost()
+        {
+            var host = new FakeHost();
+            DemoSwitchHub.RegisterHost(host);
+
+            // One after another, as a remote sends them (each after the previous one has finished: READY needs a frame here).
+            var seq = 0;
+            foreach (var position in new[] { "neck", "right_wrist", "left_wrist", "" })
+            {
+                typeof(DemoSwitchRuntime).GetField("_controlBusy", Private).SetValue(_runtime, false);
+                Send(Control(++seq, "haptics_test", sceneId: position));
+                ExpectStatus("ACK", "ok");
+            }
+            Assert.That(host.HapticsTestPositions, Is.EqualTo(new[] { "neck", "right_wrist", "left_wrist", "" }));
+
+            // An unknown position is not a valid CONTROL: dropped like any invalid payload, before it reaches the Hub.
+            LogAssert.Expect(LogType.Warning, new Regex("Rejected"));
+            Send(Control(5, "haptics_test", sceneId: "pos_neck"));
+            Assert.That(NothingReceived(), Is.True);
+            Assert.That(host.HapticsTests, Is.EqualTo(4));
         }
 
         [Test]

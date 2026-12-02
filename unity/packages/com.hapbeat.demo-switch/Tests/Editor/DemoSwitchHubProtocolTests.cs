@@ -106,6 +106,19 @@ namespace Hapbeat.DemoSwitch.Tests
             Assert.That(DemoSwitchProtocol.ParseCommand(json.Replace("\"scene_id\":\"\"", "\"scene_id\":\"block\"")).Success, Is.False);
         }
 
+        [TestCase("haptics_test", "neck", true)]
+        [TestCase("haptics_test", "right_wrist", true)]
+        [TestCase("haptics_test", "left_wrist", true)]
+        [TestCase("haptics_test", "pos_neck", false)]
+        [TestCase("haptics_test", "Neck", false)]
+        [TestCase("haptics_on", "neck", false)]
+        [TestCase("hub_top", "left_wrist", false)]
+        public void OnlyHapticsTestNamesAPosition(string action, string sceneId, bool valid)
+        {
+            string json = "{\"version\":1,\"type\":\"CONTROL\",\"controller_id\":\"remote-pixel\",\"seq\":48,\"demo_id\":\"demo_hub\",\"action\":\"" + action + "\",\"scene_id\":\"" + sceneId + "\"}";
+            Assert.That(DemoSwitchProtocol.ParseCommand(json).Success, Is.EqualTo(valid));
+        }
+
         [Test]
         public void HubSettingsGetMatchesTheFixtureAndHmacVector()
         {

@@ -621,7 +621,7 @@ namespace Hapbeat.DemoSwitch
 
                 string action = null, sceneId = "";
                 if (control && (!TryString(value,"action",out action) || !TryString(value,"scene_id",out sceneId)
-                    || !IsControlAction(action) || (action == "scene" ? !IsIdentifier(sceneId) : sceneId != "")))
+                    || !IsControlAction(action) || !IsControlScene(action, sceneId)))
                     return Error("invalid_payload", "Invalid control action or scene_id.");
                 return new CommandParseResult(new DemoSwitchCommand(controllerId, sequence, demoId, auth, action, sceneId), null, null);
             }
@@ -1448,6 +1448,21 @@ namespace Hapbeat.DemoSwitch
 
         /// <summary>The actions the shared pause handles when the scene has no adapter for them.</summary>
         public static bool IsSharedPauseAction(string action) => action == "menu_open" || action == "menu_close" || action == "restart";
+
+        /// <summary>
+        /// `scene_id` of a CONTROL: an identifier for `scene`, a <see cref="HapticsTestPositions"/> value (or empty) for
+        /// `haptics_test`, empty for every other action.
+        /// </summary>
+        public static bool IsControlScene(string action, string sceneId) =>
+            action == "scene" ? IsIdentifier(sceneId)
+            : action == "haptics_test" ? sceneId == string.Empty || Array.IndexOf(HapticsTestPositions, sceneId) >= 0
+            : sceneId == string.Empty;
+
+        /// <summary>
+        /// The positions CONTROL `haptics_test` may name in `scene_id` (contracts demo-switch-control.md): one position of this
+        /// headset's address, in the order a remote plays them.
+        /// </summary>
+        public static readonly string[] HapticsTestPositions = { "neck", "right_wrist", "left_wrist" };
 
         public static bool IsHapticsAction(string action) => action == "haptics_on" || action == "haptics_off"
             || action == "haptics_ui_show" || action == "haptics_ui_hide";
