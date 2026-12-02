@@ -60,7 +60,10 @@ object SelfTest {
         override fun gatewayIpv4() = "192.168.0.1"
     }
 
-    /** The main screen offscreen with a made-up state, at two window sizes, as PNG files in [dir]. No network, no adb. */
+    /**
+     * The main screen offscreen with a made-up state, at three window sizes (the last one a small phone's portrait, for the
+     * phone layout), as PNG files in [dir]. No network, no adb.
+     */
     fun render(dir: File): Int = runBlocking(Dispatchers.Main) {
         dir.mkdirs()
         val temp = Files.createTempDirectory("demo-remote-render").toFile()
@@ -73,7 +76,7 @@ object SelfTest {
         val desktop = DesktopState(store, MirrorFrames(), scope, temp.path)
         vm.quests.add(QuestState("192.168.0.37", "HMD #1", model = "Quest 3S", adb = AdbState.CONNECTED, respondedLastRound = true, battery = 80, lastDemoId = "demo_hub"))
         vm.selectQuest("192.168.0.37")
-        listOf(1400 to 860, 900 to 700).forEach { (width, height) ->
+        listOf(1400 to 860, 900 to 700, 360 to 640).forEach { (width, height) ->
             val scene = ImageComposeScene(width, height, Density(1f)) {
                 AppTheme { CompositionLocalProvider(LocalDesktopState provides desktop) { RemoteApp(vm) } }
             }

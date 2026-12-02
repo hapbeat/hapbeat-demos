@@ -56,7 +56,7 @@ fun PlatformMainActionSlot(vm: RemoteViewModel, onOpen: () -> Unit, modifier: Mo
 fun PlatformExtraScreen(vm: RemoteViewModel, onBack: () -> Unit) = Unit
 
 /**
- * 「QR から取り込み」 (large, right above the tabs): reads a showcase QR with the in-app scanner (zxing-android-embedded).
+ * 「QR から取り込み」 (large, outside the scrolling controls so that it stays in view): reads a showcase QR with the in-app scanner (zxing-android-embedded).
  * The camera permission is asked right before the first scan; the result goes to the import confirmation dialog.
  */
 @Composable

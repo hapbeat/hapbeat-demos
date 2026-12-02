@@ -100,12 +100,16 @@ fun RemoteScreen(
                         MirrorHeader(vm, onOpenHubSettings)
                         if (vm.mirrorEnabled) MirrorPane(vm, Modifier.fillMaxWidth().weight(1f))
                     }
-                    Column(
-                        Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        QuestBar(vm, onOpenSettings)
-                        ActionsAndLog(vm, onEditPreset, onOpenHubSettings, tab, onTab, onOpenDemoSettings, onOpenPlatformExtra)
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        // The visitor's playlist stays in view: above the scrolling column, like the header.
+                        PlatformQrImportButton(vm, Modifier.fillMaxWidth().padding(bottom = 8.dp))
+                        Column(
+                            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            QuestBar(vm, onOpenSettings)
+                            ActionsAndLog(vm, onEditPreset, onOpenHubSettings, tab, onTab, onOpenDemoSettings, onOpenPlatformExtra)
+                        }
                     }
                 }
             } else {
@@ -113,6 +117,8 @@ fun RemoteScreen(
                     MirrorHeader(vm, onOpenHubSettings)
                     // ON opens the pane, OFF closes it: no separate collapse button.
                     if (vm.mirrorEnabled) MirrorPane(vm, Modifier.fillMaxWidth().height(mirrorHeight))
+                    // The visitor's playlist stays in view (0.1.0-d15): between the mirror and the scrolling controls.
+                    PlatformQrImportButton(vm, Modifier.fillMaxWidth().padding(top = 8.dp))
                     Column(
                         Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -135,8 +141,6 @@ private fun ActionsAndLog(
     // install screen) keeps a full-width row here (nothing on a phone).
     PlatformMainActionSlot(vm, onOpenPlatformExtra, Modifier.fillMaxWidth())
     NoticeArea(vm)
-    // The visitor's playlist: one large button right above the tabs (the header keeps its height).
-    PlatformQrImportButton(vm, Modifier.fillMaxWidth())
     TabRow(selectedTabIndex = tab) {
         listOf("起動", "状態", "操作", "デモ").forEachIndexed { i, title ->
             Tab(selected = tab == i, onClick = { onTab(i) }, text = { Text(title) })
