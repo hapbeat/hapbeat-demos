@@ -579,4 +579,85 @@ class MirrorRelayTest {
         waitUntil("the note's removal") { quest.written.any { it == RelayNote.removeCommand(relay!!) } }
         assertFalse(MirrorRelayClient.reachable(relay!!))
     }
+    // ---- bounded by time -----------------------------------------------------------------------
+
+    @Test
+    fun aPhoneQueueHoldsAboutAHundredAndFiftyMillisecondsThenSkipsToAKeyFrame() {
+        val queue = RelayQueue()
+        val frameUs = 33_333L
+        assertTrue(queue.offerFrame(ByteArray(8), keyFrame = true, ptsUs = 0))
+        for (n in 1L..4L) assertTrue(queue.offerFrame(ByteArray(8), keyFrame = false, ptsUs = n * frameUs))
+        assertEquals(5, queue.framePts().size)
+        // 166 ms after the oldest one: everything waiting goes, and the phone waits for a keyframe.
+        assertFalse(queue.offerFrame(ByteArray(8), keyFrame = false, ptsUs = 5 * frameUs))
+        assertTrue(queue.framePts().isEmpty())
+        assertFalse(queue.offerFrame(ByteArray(8), keyFrame = false, ptsUs = 6 * frameUs))
+        assertTrue(queue.offerFrame(ByteArray(8), keyFrame = true, ptsUs = 7 * frameUs))
+        assertEquals(listOf(7 * frameUs), queue.framePts())
+    }
+
+    @Test
+    fun aLargeKeyFrameIsNotDroppedForItsSize() {
+        // 300 KB is more than 150 ms of 16 Mbps, but one keyframe spans no time.
+        val queue = RelayQueue()
+        assertTrue(queue.offerFrame(ByteArray(300 * 1024), keyFrame = true, ptsUs = 0))
+        assertTrue(queue.offerFrame(ByteArray(20 * 1024), keyFrame = false, ptsUs = 33_333))
+        assertEquals(listOf(0L, 33_333L), queue.framePts())
+    }
+
+    /** A PC decoder much slower than the video: the reading thread and the phones must not wait for it. */
+    @Test
+    fun aSlowPcDecoderHoldsUpNeitherTheReadingNorThePhones() {
+        val quest = FakeQuest()
+        val slow = object : VideoSink {
+            val decoded = CopyOnWriteArrayList<Long>()
+            override fun configure(width: Int, height: Int) {}
+            override fun queue(packet: ScrcpyPacket.Media): Boolean {
+                Thread.sleep(200)
+                if (!packet.config) decoded.add(packet.ptsUs)
+                return true
+            }
+            override fun drain() {}
+            override fun release() {}
+        }
+        val sink = BackgroundVideoSink(slow)
+        val listener = FakeListener()
+        val session = MirrorSession(
+            quest::connect, { ByteArrayInputStream(ByteArray(4)) }, MirrorSettings(), sink, listener,
+            RelayRole.Host("127.0.0.1", quest::connect), fast,
+        )
+        session.start()
+        try {
+            waitUntil("the server's stream") { quest.streams.isNotEmpty() }
+            val stream = quest.streams.first()
+            stream.sendVideo(0)
+            waitUntil("the note") { quest.written.any { it.contains("umask 077") } }
+            val noted = Regex("""'(.*)'""").find(quest.written.first { it.contains("umask 077") })!!.groupValues[1]
+            val relay = RelayNote.parse("$noted\n\n1000\n1000")!!
+            MirrorRelayClient.connect(relay).use { socket ->
+                socket.soTimeout = 5_000
+                val reader = ScrcpyVideoReader(socket.getInputStream())
+                assertEquals(ScrcpyVideoReader.CODEC_H264, reader.readHeader())
+                assertEquals(ScrcpyPacket.Session(640, 480), reader.readPacket())
+                assertTrue((reader.readPacket() as ScrcpyPacket.Media).config)
+                assertEquals(0L, (reader.readPacket() as ScrcpyPacket.Media).ptsUs)
+                waitUntil("the phone to be counted") { listener.clients.contains(1) }
+                // 30 frames of 33 ms, a third of a second apart here: 6 s for this decoder.
+                val started = System.nanoTime()
+                for (n in 1L..30L) {
+                    stream.send(RelayWire.encode(ScrcpyPacket.Media(false, n % 10 == 1L, n * 33_333L, ByteArray(64))))
+                    Thread.sleep(10)
+                }
+                val relayed = (1L..30L).map { (reader.readPacket() as ScrcpyPacket.Media).ptsUs }
+                val ms = (System.nanoTime() - started) / 1_000_000
+                assertEquals((1L..30L).map { it * 33_333L }, relayed)
+                assertTrue("the phone waited $ms ms for the PC's decoder", ms < 1_500)
+            }
+            Thread.sleep(500)
+            assertTrue("the PC decoded every frame: ${slow.decoded.size}", slow.decoded.size < 20)
+            assertTrue(sink.droppedPackets > 0)
+        } finally {
+            session.stop()
+        }
+    }
 }

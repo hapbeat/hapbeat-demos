@@ -15,6 +15,7 @@ import com.hapbeat.demoremote.RemoteViewModel
 import com.hapbeat.demoremote.adb.DesktopUsbBridge
 import com.hapbeat.demoremote.adb.QuestAdb
 import com.hapbeat.demoremote.data.MirrorSettings
+import com.hapbeat.demoremote.mirror.BackgroundVideoSink
 import com.hapbeat.demoremote.mirror.FfmpegVideoSink
 import com.hapbeat.demoremote.mirror.MirrorFrames
 import com.hapbeat.demoremote.mirror.MirrorRoute
@@ -113,7 +114,9 @@ object SelfTest {
         out.absoluteFile.parentFile?.mkdirs()
         val temp = Files.createTempDirectory("demo-remote-mirror").toFile()
         val frames = MirrorFrames()
-        val sink = FfmpegVideoSink(frames)
+        val decoder = FfmpegVideoSink(frames)
+        // As in the app: decoding off the reading thread.
+        val sink = BackgroundVideoSink(decoder)
         val platform = DesktopPlatform(
             BuildInfo.VERSION, temp, PropertiesStore(File(temp, "settings.properties")), FixedNetwork(), DesktopUsbBridge(),
             null, File(System.getProperty("user.home"), ".android"),
@@ -147,8 +150,9 @@ object SelfTest {
         session.start()
         val deadline = System.nanoTime() + seconds * 1_000_000_000L
         while (System.nanoTime() < deadline && error.isEmpty()) Thread.sleep(100)
-        val decoded = sink.framesDecoded
-        val averageMs = if (decoded == 0L) 0.0 else sink.decodeNanos / 1_000_000.0 / decoded
+        val decoded = decoder.framesDecoded
+        val averageMs = if (decoded == 0L) 0.0 else decoder.decodeNanos / 1_000_000.0 / decoded
+        val dropped = sink.droppedPackets
         // The stream opened without an error: FFmpeg's natives loaded, frames or not.
         val license = if (videoSize != "-" && error.isEmpty()) FfmpegVideoSink.licenseText() else "-"
         session.stop()
@@ -161,7 +165,8 @@ object SelfTest {
             "${width}x$height"
         } ?: "-"
         val report = listOf(
-            "wakefulness $wakefulness", "packets ${sink.packetsReceived}", "send_errors ${sink.sendErrors}", "frames $decoded", "video_size $videoSize", "last_frame $written", "average_decode_ms %.2f".format(averageMs),
+            "wakefulness $wakefulness", "packets ${decoder.packetsReceived}", "send_errors ${decoder.sendErrors}", "frames $decoded",
+            "decoder_dropped $dropped", "video_size $videoSize", "last_frame $written", "average_decode_ms %.2f".format(averageMs),
             "route $route", "relay_clients $relayClients",
             "ffmpeg_license $license", "java ${System.getProperty("java.version")} ${System.getProperty("java.home")}",
             "error ${error.ifEmpty { "-" }}",

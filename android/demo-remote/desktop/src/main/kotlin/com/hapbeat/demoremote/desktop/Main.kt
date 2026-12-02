@@ -20,6 +20,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.hapbeat.demoremote.DesktopPlatform
 import com.hapbeat.demoremote.RemoteViewModel
 import com.hapbeat.demoremote.adb.DesktopUsbBridge
+import com.hapbeat.demoremote.mirror.BackgroundVideoSink
 import com.hapbeat.demoremote.mirror.FfmpegVideoSink
 import com.hapbeat.demoremote.mirror.MirrorFrames
 import com.hapbeat.demoremote.net.DesktopNetwork
@@ -70,7 +71,8 @@ fun main(args: Array<String>) {
                 settings = store,
                 network = DesktopNetwork(),
                 usb = DesktopUsbBridge(),
-                mirrorSinkFactory = { FfmpegVideoSink(desktop.frames) },
+                // Decoding off the reading thread: a slow decoder drops frames instead of delaying the PC and the phones.
+                mirrorSinkFactory = { BackgroundVideoSink(FfmpegVideoSink(desktop.frames)) },
                 existingAdbKeyDir = File(System.getProperty("user.home"), ".android"),
             )
             RemoteViewModel(platform, scope)

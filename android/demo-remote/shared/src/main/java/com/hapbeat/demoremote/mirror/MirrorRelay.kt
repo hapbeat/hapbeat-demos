@@ -134,9 +134,67 @@ object MirrorRelayClient {
 }
 
 /**
+ * One phone's packets waiting to be written, bounded by time: when the frames waiting span more than [maxSpanUs] of video
+ * (or take more than [maxBytes]), they are dropped and the phone starts again at the next keyframe. Bounding by time keeps the
+ * phone's picture close to live whatever the bit rate; a single keyframe, however large, is never dropped for its size alone.
+ * Not thread-safe: the [MirrorRelayServer] client holds its lock.
+ */
+internal class RelayQueue(private val maxSpanUs: Long = MAX_SPAN_US, private val maxBytes: Long = MAX_BYTES) {
+    class Item(val bytes: ByteArray, val control: Boolean, val ptsUs: Long)
+
+    private val queue = ArrayDeque<Item>()
+    var queuedBytes = 0L
+        private set
+    private var waitingForKeyFrame = true
+
+    /** Session and config packets always arrive; what follows them can only start at a keyframe. */
+    fun offerControl(bytes: ByteArray) {
+        dropFrames()
+        waitingForKeyFrame = true
+        add(Item(bytes, control = true, ptsUs = 0))
+    }
+
+    /** False when the frame was not queued (waiting for a keyframe). */
+    fun offerFrame(bytes: ByteArray, keyFrame: Boolean, ptsUs: Long): Boolean {
+        val oldest = queue.firstOrNull { !it.control }
+        if (queuedBytes + bytes.size > maxBytes || (oldest != null && ptsUs - oldest.ptsUs > maxSpanUs)) {
+            dropFrames()
+            waitingForKeyFrame = true
+        }
+        if (waitingForKeyFrame && !keyFrame) return false
+        waitingForKeyFrame = false
+        add(Item(bytes, control = false, ptsUs = ptsUs))
+        return true
+    }
+
+    fun isEmpty() = queue.isEmpty()
+
+    fun poll(): Item? = queue.removeFirstOrNull()?.also { queuedBytes -= it.bytes.size }
+
+    /** Presentation times of the frames waiting (for tests). */
+    fun framePts(): List<Long> = queue.filter { !it.control }.map { it.ptsUs }
+
+    private fun add(item: Item) {
+        queue.addLast(item)
+        queuedBytes += item.bytes.size
+    }
+
+    private fun dropFrames() {
+        if (queue.removeAll { !it.control }) queuedBytes = queue.sumOf { it.bytes.size.toLong() }
+    }
+
+    companion object {
+        /** About 150 ms of video: a phone that falls further behind skips to the next keyframe. */
+        const val MAX_SPAN_US = 150_000L
+        /** A ceiling for broken timestamps (about half a second of the PC's default 16 Mbps). */
+        const val MAX_BYTES = 1024L * 1024
+    }
+}
+
+/**
  * The PC's end: takes phones on [bindIp] and hands each one the packets of [onPacket]. [onPacket] never waits for the
- * network: every phone has its own bounded queue and writer thread, and a phone that falls behind loses frames up to the
- * next keyframe, without touching the PC's picture or the other phones.
+ * network: every phone has its own [RelayQueue] (about 150 ms) and writer thread, and a phone that falls behind loses frames
+ * up to the next keyframe, without touching the PC's picture or the other phones.
  */
 class MirrorRelayServer(bindIp: String, private val onClients: (Int) -> Unit = {}) : AutoCloseable {
     private val listener = ServerSocket(0, BACKLOG, InetAddress.getByName(bindIp))
@@ -174,7 +232,7 @@ class MirrorRelayServer(bindIp: String, private val onClients: (Int) -> Unit = {
                 packet is ScrcpyPacket.Media && (packet.keyFrame || clients.isNotEmpty()) -> {
                     val bytes = RelayWire.encode(packet)
                     if (packet.keyFrame) lastKeyFrame = bytes
-                    clients.forEach { it.offerFrame(bytes, packet.keyFrame) }
+                    clients.forEach { it.offerFrame(bytes, packet.keyFrame, packet.ptsUs) }
                 }
             }
             clients.filter { it.stalled() }.forEach { it.shut() }
@@ -256,35 +314,19 @@ class MirrorRelayServer(bindIp: String, private val onClients: (Int) -> Unit = {
         if (!closed) onClients(count)
     }
 
-    private class Item(val bytes: ByteArray, val control: Boolean)
-
     private inner class Client(private val socket: Socket) {
         private val queueLock = Object()
-        private val queue = ArrayDeque<Item>()
-        private var queuedBytes = 0L
-        private var waitingForKeyFrame = true
+        private val queue = RelayQueue()
         private var shut = false
         @Volatile private var writingSinceNs = 0L
 
-        /** Session and config packets always arrive; what follows them can only start at a keyframe. */
         fun offerControl(bytes: ByteArray) = synchronized(queueLock) {
-            dropFrames()
-            waitingForKeyFrame = true
-            queue.addLast(Item(bytes, control = true))
-            queuedBytes += bytes.size
+            queue.offerControl(bytes)
             queueLock.notifyAll()
         }
 
-        fun offerFrame(bytes: ByteArray, keyFrame: Boolean) = synchronized(queueLock) {
-            if (queuedBytes + bytes.size > MAX_QUEUED_BYTES) {
-                dropFrames()
-                waitingForKeyFrame = true
-            }
-            if (waitingForKeyFrame && !keyFrame) return@synchronized
-            waitingForKeyFrame = false
-            queue.addLast(Item(bytes, control = false))
-            queuedBytes += bytes.size
-            queueLock.notifyAll()
+        fun offerFrame(bytes: ByteArray, keyFrame: Boolean, ptsUs: Long) = synchronized(queueLock) {
+            if (queue.offerFrame(bytes, keyFrame, ptsUs)) queueLock.notifyAll()
         }
 
         fun stalled(): Boolean {
@@ -322,7 +364,7 @@ class MirrorRelayServer(bindIp: String, private val onClients: (Int) -> Unit = {
                     val item = synchronized(queueLock) {
                         while (queue.isEmpty() && !shut) queueLock.wait()
                         if (shut) return
-                        queue.removeFirst().also { queuedBytes -= it.bytes.size }
+                        queue.poll()!!
                     }
                     writingSinceNs = System.nanoTime()
                     output.write(item.bytes)
@@ -336,9 +378,6 @@ class MirrorRelayServer(bindIp: String, private val onClients: (Int) -> Unit = {
             }
         }
 
-        private fun dropFrames() {
-            if (queue.removeAll { !it.control }) queuedBytes = queue.sumOf { it.bytes.size.toLong() }
-        }
     }
 
     private companion object {
@@ -346,8 +385,6 @@ class MirrorRelayServer(bindIp: String, private val onClients: (Int) -> Unit = {
         const val HELLO_TIMEOUT_MS = 3_000
         const val SEND_BUFFER_BYTES = 256 * 1024
         const val MAX_CLIENTS = 4
-        /** About half a second of the PC's default 16 Mbps. */
-        const val MAX_QUEUED_BYTES = 1024L * 1024
         const val WRITE_STALL_NS = 10_000_000_000L
 
         fun newToken(): String {

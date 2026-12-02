@@ -243,7 +243,7 @@ Quest を USB で PC に繋いで `tools/enable-quest-wifi-adb.cmd` をダブル
   - PC は受け取った映像を加工せずに流す（デコードも再エンコードもしない）。画質は PC の設定のとおりで、スマホの画質と「両目を表示」の設定は直接受けるときだけ使う。PC 側の Quest への要求には短い間隔のキーフレームを足す（30 fps で約 2 秒ごと。PC 単体でも同じ）。途中から入ったスマホには、まず直前のキーフレームを 1 枚見せ、次のキーフレームから動く
   - **初回は PC に Windows の通信の許可が出る**（スマホをつながなくても、PC がミラーを始めた時に出る）。今の Wi-Fi の種類（プライベート / パブリック）にチェックを入れて「許可」を押す。許可しないとスマホから届かず、スマホは直接受ける
   - スマホは、PC が Quest に置くメモ（`/data/local/tmp/hapbeat-remote-relay`、PC のアドレス・ポート・合言葉）を adb で読んで PC を見つける。設定もペアリングも要らず、その Quest に adb を許可された端末だけが読める。映像は Wi-Fi adb と同じく暗号化しない
-  - PC は同時に 4 台まで（5 台目は直接受ける）。読むのが遅れたスマホは、次のキーフレームまでコマを落とす（PC の画面と他のスマホには影響しない）。PC の画質を再生できないスマホは、そのミラーのあいだ直接受ける（「PC の画質を再生できず直接受信中（Quest の負荷増）」。ミラーを入れ直すと PC 経由をまた試す）
+  - PC は同時に 4 台まで（5 台目は直接受ける）。読むのが遅れたスマホは、待っている映像が約 150 ms 分を超えると、次のキーフレームまでコマを落とす（0.1.0-d15 から。それまでは 1 MB ≒ 16 Mbps で 0.5 秒分まで溜めていた。PC の画面と他のスマホには影響しない）。PC の画質を再生できないスマホは、そのミラーのあいだ直接受ける（「PC の画質を再生できず直接受信中（Quest の負荷増）」。ミラーを入れ直すと PC 経由をまた試す）
   - スマホを親にしない理由: スマホのアプリは画面ロックや背面でミラーを止めるので、来場者向けの PC の画面が止まる。画質を上げるとスマホが受信・送信・再生を同時にこなすことになる
 
 ## Windows 版
@@ -294,7 +294,7 @@ Gradle の JDK は Android Studio の JBR でよい。パッケージには jpac
 - `--selftest-relay-host <ip> <秒> <out.png>` / `--selftest-relay-join <ip> <秒> <out.png>`: 同じ経路を、中継する側・スマホの側の役で動かす。2 つ同時に起動すると、スマホなしで PC 中継を確かめられる（`route`・`relay_clients` の行）
 - `--selftest-fullscreen <display index from 0> <seconds> <out.txt>`: the real full-screen window with a made-up frame on that display. Writes the window bounds and the result to `out.txt` and a capture to `out.txt.png`; passes when the window covers exactly that display.
 
-映像は FFmpeg（bytedeco の LGPL ビルド、Windows のネイティブのみ）で H.264 をデコードして BGRA にし、最新の 1 枚だけを描く（遅れたら捨てる）。
+映像は FFmpeg（bytedeco の LGPL ビルド、Windows のネイティブのみ）で H.264 をデコードして BGRA にし、最新の 1 枚だけを描く（遅れたら捨てる）。0.1.0-d15 から、デコードは Quest の映像を読むスレッド（スマホへの中継もここ）とは別のスレッドで行う。デコードが追いつかず、待っている映像が約 100 ms 分を超えると、溜まった分を捨てて次のキーフレームから再開する。それまでは、デコードが遅いと Quest からの TCP が詰まり、PC の画面と中継先のスマホの遅れが増え続けた。`--selftest-mirror` の `decoder_dropped` が捨てた数。
 
 ## ライセンス
 
