@@ -76,6 +76,10 @@ namespace Hapbeat.DemoHub
         public const string StartStep = "ステップ {0}: ";
         public const string HapticsTest = "触覚テスト";
         public const string HapticsTestSent = "触覚テスト: プレイヤー {0} / グループ {1} へ 100 Hz・1 秒";
+        public const string HapticsTestPositionSent = "触覚テスト: {2}（プレイヤー {0} / グループ {1}）へ 100 Hz・0.6 秒";
+        public const string PositionNeck = "首";
+        public const string PositionRightWrist = "右手首";
+        public const string PositionLeftWrist = "左手首";
         public const string HapticsTestFailed = "触覚テストを送れませんでした: ";
 
         public static IEnumerable<string> All => typeof(HubText).GetFields()
@@ -638,7 +642,7 @@ namespace Hapbeat.DemoHub
                 ApplyHandStyle();
                 SettingsChanged();
             });
-            Footer(HapticsTestWidth, HubText.HapticsTest, 18, () => TryPlayHapticsTest(out _)).Interactable = HasHapticsTest;
+            Footer(HapticsTestWidth, HubText.HapticsTest, 18, () => TryPlayHapticsTest(string.Empty, out _)).Interactable = HasHapticsTest;
             Footer(DoneWidth, HubText.Done, 20, () => Show(HubScreen.Top));
             BuildNarrationVolume(left, narrationY, size.x - 2f * Margin);
             BuildHapticsDelivery(left + FooterButtonWidth + 2f * (FooterGap + MoveButtonWidth) + FooterGap + 12f, narrationY,
@@ -1171,29 +1175,48 @@ namespace Hapbeat.DemoHub
         public bool HasHapticsTest => HapticsOutput != null;
 
         /// <summary>
-        /// The manage screen's 触覚テスト and CONTROL `haptics_test` (every screen): hands the 100 Hz, 1 s tone to the SDK for this
-        /// device's address and shows that address, or the error, on the status line. The screen stays.
+        /// The manage screen's 触覚テスト and CONTROL `haptics_test` (every screen): hands the 100 Hz tone to the SDK for this
+        /// device's address (1 s), or for one <paramref name="position"/> of it (0.6 s: neck / right_wrist / left_wrist), and
+        /// shows that address, or the error, on the status line. The screen stays.
         /// </summary>
-        public bool TryPlayHapticsTest(out string error)
+        public bool TryPlayHapticsTest(string position, out string error)
         {
             bool played;
+            var target = HubHapticsTest.TargetFor(position);
+            var duration = HubHapticsTest.DurationFor(position);
             if (HapticsOutput == null)
             {
                 error = "This Hub was built without the Hapbeat SDK.";
                 played = false;
             }
-            else played = HapticsOutput(HubHapticsTest.Samples(HubHapticsTest.SampleRate), HubHapticsTest.SampleRate, HubHapticsTest.Gain, out error);
-            if (played) Debug.Log("[Demo Hub] Haptics test: " + HubHapticsTest.FrequencyHz + " Hz, " + HubHapticsTest.DurationSeconds + " s, gain " + HubHapticsTest.Gain);
+            else played = HapticsOutput(HubHapticsTest.Samples(HubHapticsTest.SampleRate, duration), HubHapticsTest.SampleRate, HubHapticsTest.Gain, target, out error);
+            if (played) Debug.Log("[Demo Hub] Haptics test: " + HubHapticsTest.FrequencyHz + " Hz, " + duration + " s, gain " + HubHapticsTest.Gain + ", target " + (target ?? "(address)"));
             else Debug.LogWarning("[Demo Hub] Haptics test failed: " + error);
-            if (_panel != null) SetStatus(played ? HapticsTestLine(_deviceAddress) : HubText.HapticsTestFailed + error);
+            if (_panel != null) SetStatus(played ? HapticsTestLine(_deviceAddress, position) : HubText.HapticsTestFailed + error);
             return played;
         }
 
-        /// <summary>The status line after a 触覚テスト: this device's address as on the top screen.</summary>
-        internal static string HapticsTestLine(DemoDeviceAddress address) =>
-            string.Format(CultureInfo.InvariantCulture, HubText.HapticsTestSent,
-                Axis(address == null ? DemoDeviceAddress.Unspecified : address.Player),
-                Axis(address == null ? DemoDeviceAddress.Unspecified : address.Group));
+        /// <summary>The status line after a 触覚テスト: this device's address as on the top screen, and the position if one was named.</summary>
+        internal static string HapticsTestLine(DemoDeviceAddress address, string position = "")
+        {
+            var player = Axis(address == null ? DemoDeviceAddress.Unspecified : address.Player);
+            var group = Axis(address == null ? DemoDeviceAddress.Unspecified : address.Group);
+            var label = PositionLabel(position);
+            return label == null
+                ? string.Format(CultureInfo.InvariantCulture, HubText.HapticsTestSent, player, group)
+                : string.Format(CultureInfo.InvariantCulture, HubText.HapticsTestPositionSent, player, group, label);
+        }
+
+        private static string PositionLabel(string position)
+        {
+            switch (position)
+            {
+                case "neck": return HubText.PositionNeck;
+                case "right_wrist": return HubText.PositionRightWrist;
+                case "left_wrist": return HubText.PositionLeftWrist;
+                default: return null;
+            }
+        }
 
         // --------------------------------------------------------------- finish
 

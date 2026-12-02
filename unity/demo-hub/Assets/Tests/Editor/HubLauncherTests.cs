@@ -415,14 +415,15 @@ namespace Hapbeat.DemoHub.Tests
                 float[] samples = null;
                 int rate = 0, calls = 0;
                 float gain = 0f;
-                string failure = null;
+                string failure = null, target = "unset";
                 // Never the SDK: nothing is sent to a device.
-                controller.HapticsOutput = (float[] s, int r, float g, out string error) =>
+                controller.HapticsOutput = (float[] s, int r, float g, string t, out string error) =>
                 {
                     calls++;
                     samples = s;
                     rate = r;
                     gain = g;
+                    target = t;
                     error = failure;
                     return failure == null;
                 };
@@ -435,6 +436,7 @@ namespace Hapbeat.DemoHub.Tests
                 Assert.That(rate, Is.EqualTo(16000));
                 Assert.That(gain, Is.EqualTo(0.5f), "Fixed moderate level.");
                 Assert.That(samples.Length, Is.EqualTo(16000), "1 s.");
+                Assert.That(target, Is.Null, "The whole device address.");
                 Assert.That(samples[0], Is.EqualTo(0f).Within(1e-6f));
                 Assert.That(samples[40], Is.EqualTo(1f).Within(1e-4f), "100 Hz: the first peak a quarter period (2.5 ms) in.");
                 Assert.That(samples[120], Is.EqualTo(-1f).Within(1e-4f));
@@ -445,10 +447,24 @@ namespace Hapbeat.DemoHub.Tests
                 AssertInsideWithoutOverlap(controller);
                 Assert.That(DemoHubController.HapticsTestLine(new DemoDeviceAddress(3, 7)), Is.EqualTo("触覚テスト: プレイヤー 3 / グループ 7 へ 100 Hz・1 秒"));
 
+                // CONTROL haptics_test with a position: 0.6 s to that position of the address only.
+                foreach (var (position, expected, label) in new[]
+                         { ("neck", "*/pos_neck", "首"), ("right_wrist", "*/pos_r_wrist", "右手首"), ("left_wrist", "*/pos_l_wrist", "左手首") })
+                {
+                    Assert.That(controller.TryPlayHapticsTest(position, out _), Is.True, position);
+                    Assert.That(target, Is.EqualTo(expected));
+                    Assert.That(samples.Length, Is.EqualTo(9600), "0.6 s.");
+                    Assert.That(samples[0], Is.EqualTo(0f).Within(1e-6f));
+                    Assert.That(Texts(controller), Has.Member("触覚テスト: " + label + "（プレイヤー 指定なし / グループ 指定なし）へ 100 Hz・0.6 秒"));
+                }
+                Assert.That(controller.Panel.Size, Is.EqualTo(size), "The status line never moves the footer.");
+                AssertInsideWithoutOverlap(controller);
+                calls = 1;
+
                 // CONTROL haptics_test on the top screen.
                 controller.Show(DemoHubController.HubScreen.Top);
                 failure = "The Hapbeat SDK is not connected.";
-                Assert.That(controller.TryPlayHapticsTest(out var error), Is.False);
+                Assert.That(controller.TryPlayHapticsTest(string.Empty, out var error), Is.False);
                 Assert.That(error, Is.EqualTo(failure));
                 Assert.That(Texts(controller), Has.Member(HubText.HapticsTestFailed + failure));
                 Assert.That(controller.Screen, Is.EqualTo(DemoHubController.HubScreen.Top));
@@ -456,7 +472,7 @@ namespace Hapbeat.DemoHub.Tests
                 // A Hub built without the SDK: refused, and the button cannot be pressed.
                 controller.HapticsOutput = null;
                 Assert.That(controller.HasHapticsTest, Is.False);
-                Assert.That(controller.TryPlayHapticsTest(out error), Is.False);
+                Assert.That(controller.TryPlayHapticsTest(string.Empty, out error), Is.False);
                 Assert.That(error, Is.Not.Empty);
                 controller.Show(DemoHubController.HubScreen.Manage);
                 Assert.That(Buttons(controller).Single(b => b.Label == HubText.HapticsTest).Interactable, Is.False);
