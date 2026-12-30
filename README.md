@@ -65,6 +65,102 @@ Quest の画面を PC に映すには `tools/quest-mirror.cmd` をダブルク�
 
 [`com.hapbeat.demo-switch`](unity/packages/com.hapbeat.demo-switch/README.md) は、前面の Unity APK が UDP 7710 の `DISCOVER` に `HERE` を unicast 応答して Quest の IPv4 を自動検出可能にし、logical demo ID を受けて端末内 allowlist に登録した次の APK を起動する共通 package。M5 controller は独立した `hapbeat-demo-switch-controller-firmware` repo で管理し、[Demo Switch controller tool](https://devtools.hapbeat.com/tools/demo-switch-controller/) から書き込みと設定を行う。触覚 UDP 7700 とは独立しており、この controller は触覚・音声を送信しない。
 
+## 5. 自分のアプリを Demo Hub に対応させる（クイックスタート）
+
+Demo Hub は、Quest に入れた複数の VR アプリを 1 本ずつ順に体験してもらうための仕組み。HMD の中の待機アプリ（[Demo Hub](unity/demo-hub/README.md)）と、スタッフのスマホ・PC のリモコン（[Demo Remote](android/demo-remote/README.md)）の 2 つで動く。Hub は、Quest に入っているアプリのうち「対応の記述」を持つものを自動で見つけるので、自分のアプリを足すのに Hub やリモコンを作り直す必要はない。
+
+Unity のアプリの対応に要るのは、package・設定アセット・記述ファイルの 3 つだけ（C# は任意）。Hapbeat の SDK と実機は、Unity のアプリの対応には要らない。
+
+> 公開の clone からのビルドと、第三者のアプリでの実機の動作は、まだ通しで確かめていない。詰まった点は Issue で知らせてほしい。
+
+### 5.1 用意するもの
+
+- Meta Quest（開発者モードと USB デバッグを有効にする）、Android 8 以上のスマホ、同じ Wi-Fi（端末どうしの通信を止める設定〔AP isolation〕は切る）
+- PC: Git と [Git LFS](https://git-lfs.com/)、adb、Unity 6000.0.59f2（Android Build Support）、Android Studio（JDK 17 以上と Android SDK Platform 36）
+
+```powershell
+git lfs install
+git clone https://github.com/hapbeat/hapbeat-demos.git
+```
+
+### 5.2 Hub とリモコンを入れる
+
+ビルド済みの APK はまだ Releases に無いので、各自でビルドする。
+
+**リモコン（スマホ）**: スマホを USB でつなぎ（USB デバッグを許可）、次を実行する。ビルドして、見えているスマホ・タブレットに入れて起動する。
+
+```powershell
+cd hapbeat-demos\android\demo-remote
+"sdk.dir=$($env:LOCALAPPDATA -replace '\\','/')/Android/Sdk" | Set-Content local.properties
+$env:JAVA_HOME='C:\Program Files\Android\Android Studio\jbr'
+.\gradlew.bat assembleDebug
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+```
+
+初回の起動で「隔離 LAN で署名なしを使う」を選ぶ。PC で使う場合は `tools\build-demo-remote-installer.cmd` で Windows 版のインストーラができる（詳しくは [Demo Remote の README](android/demo-remote/README.md)）。
+
+**Hub（Quest）**: ビルドの前に 2 つ直す。
+
+1. `unity/demo-hub/Packages/manifest.json` の `com.hapbeat.sdk` を、公開の SDK に書き換える: `"com.hapbeat.sdk": "https://github.com/hapbeat/hapbeat-unity-sdk.git#v1.0.1"`
+2. 環境変数 `HAPBEAT_DEMO_PROCEDURAL_HANDS=1` を設定する（再配布できない手のモデルの代わりに、簡易の手でビルドする）
+
+```powershell
+$env:HAPBEAT_DEMO_PROCEDURAL_HANDS='1'
+& "C:\Program Files\Unity\Hub\Editor\6000.0.59f2\Editor\Unity.exe" -batchmode -quit -projectPath unity\demo-hub -buildTarget Android -executeMethod Hapbeat.DemoHub.Editor.HubProject.BuildApk -logFile -
+adb install -r unity\demo-hub\Builds\hapbeat-demo-hub.apk
+```
+
+### 5.3 自分のアプリを対応させる（AI に頼む）
+
+自分の Unity プロジェクトを開いた AI のコーディングエージェント（Claude Code など）に、次の文をそのまま貼る。`<...>` の 2 か所だけ書き換える。
+
+```text
+この Unity プロジェクト（Quest 向けの VR アプリ）を、Hapbeat の Demo Hub から起動・切り替えできるようにしてください。
+
+先に読むもの（https://github.com/hapbeat/hapbeat-demos の master）:
+- README.md の「5. 自分のアプリを Demo Hub に対応させる」
+- unity/packages/com.hapbeat.demo-switch/README.md
+- unity/packages/com.hapbeat.demo-switch/Runtime/DemoSessionModels.cs（記述ファイルの検証の規則）
+
+このアプリの demo ID: <英小文字・数字・ハイフンの ID。例 my-app>
+Hub に出す名前: <日本語の名前 / 英語の名前>
+
+やること（この 3 つだけ。ゲームのコードは変えない）:
+1. Packages/manifest.json の dependencies に次を足す。
+   "com.hapbeat.demo-switch": "https://github.com/hapbeat/hapbeat-demos.git?path=unity/packages/com.hapbeat.demo-switch#627a18a503796f1429c3e5d3bb3007d6c95f6842"
+2. Assets/Resources/HapbeatDemoSwitchSettings.asset を作る。Unity をバッチモードで次のように実行する（Editor が開いていれば先に閉じてもらう）。
+   Unity.exe -batchmode -quit -projectPath . -executeMethod Hapbeat.DemoSwitch.Editor.DemoSwitchSettingsConfigurator.ConfigureFromCommandLine -demoSwitchCurrentDemo <demo ID> -demoSwitchTarget demo_hub jp.hapbeat.demohub com.unity3d.player.UnityPlayerGameActivity
+   できたアセットで、Receiver Enabled・Allow Unsigned On Isolated Lan・Pause Menu が ON、Port が 7710、Shared Secret が空であることを確かめ、違えば直す。
+3. Assets/StreamingAssets/hapbeat-demo-session.json を作る（demo_id は 2 と同じ）。
+   {"version":1,"demo_id":"<demo ID>","title":{"ja":"<日本語の名前>","en":"<英語の名前>"},"supports":{"haptics_toggle":false},"options":[]}
+
+守ること:
+- demo ID に次は使わない（予約済み）: demo_hub, volley, boxing, handdemo, trex-encounter, safety-mill, energy-duel, fps, morph
+- Player Settings の Internet Access を Require にする。AndroidManifest は手で書き換えない（package が自動で足す）。
+- この package を入れると、目の高さが床から 1.65 m に揃えられる（XR Origin が上下に動く）。座って遊ぶアプリ・MR のアプリなど、影響がありそうなら作業の前に知らせる。
+- ビルドと実機へのインストールは頼まれるまでしない。
+
+終わったら、変えたファイル、コンパイルのエラーの有無、人が実機で確かめること（README の 5.4）を報告してください。
+```
+
+体験の終わりに完了画面を出す、一時停止でゲームを止める、設定（難易度など）を Hub から選べるようにする、といった連携は任意で、C# を少し足す（`IDemoSessionHost` の実装と `DemoSession.RegisterHost`、`DemoSession.ShowCompletion()`、記述ファイルの `options`）。上の文に「体験が終わったら完了画面を出して」などと足せばよい。詳しくは [Demo Switch package の README](unity/packages/com.hapbeat.demo-switch/README.md) の「Demo Session」。
+
+Unreal のアプリは [`unreal/plugins/HapbeatDemoSession`](unreal/plugins/HapbeatDemoSession/README.md) を使う（`hapbeat-unreal-sdk` の plugin が必要）。手順は同 README の「Using it in a demo」。
+
+### 5.4 実機で確かめる
+
+1. 自分のアプリを Android（ARM64）でビルドし、`adb install -r <自分の APK>` で Quest に入れる。
+2. Quest で Demo Hub を起動し直す。「管理」を 1 秒長押し →「デモのタイル」で、自分のアプリを「表示する」にする（新しいアプリは、最初は Hub のトップに出ない）。
+3. Hub のタイルから自分のアプリが始まること、左手のメニュー操作（手のひらを手前に向けてつまむ）の「Hub に戻る」で Hub に戻ることを確かめる。
+4. スマホのリモコンで Quest を選び、「デモ」タブに自分のアプリの名前が出ること、「起動」で始まることを確かめる。
+
+### 5.5 今の制限
+
+- リモコンに登録の無いアプリは、名前だけのタイルになる。サムネイル、設定の変更、QR での取り込み、Hapbeat の宛先の書き込みは使えない。使うには `android/demo-remote/shared/src/main/java/com/hapbeat/demoremote/DemoCatalog.kt` の表に足して、リモコンを作り直す。
+- リモコンは、Quest に adb で接続すると境界（ガーディアン）を無効にする（既定。設定の「adb 接続時に境界を無効化」で切り替える）。体験の場所の安全は、スタッフが確かめること。
+- 署名なしモードでは、同じ LAN の誰でも操作できる。外から切り離したデモ専用の Wi-Fi で使う。
+- 対象は Meta Quest 2 / 3 / 3S。ほかの HMD は未確認。
+
 ## ライセンス
 
 このリポジトリに含まれる Hapbeat 製のソースコードは **MIT ライセンス**（[LICENSE](LICENSE)）。
